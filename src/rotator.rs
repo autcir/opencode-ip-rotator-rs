@@ -210,7 +210,7 @@ impl Rotator {
         } else {
             let _ = run_warp(&warp_bin, &["--accept-tos", "mode", "warp"], 10).await;
         }
-        if let Some((ok, _, _)) = run_warp(&warp_bin, &["--accept-tos", "connect"], 15).await {
+        if let Some((ok, _, _)) = run_warp(&warp_bin, &["--accept-tos", "connect"], 100).await {
             if ok {
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 log::info!("WARP connect command succeeded.");
@@ -303,7 +303,7 @@ impl Rotator {
         );
 
         if let Some(warp_bin) = self.find_warp_bin() {
-            let max_attempts = 4;
+            let max_attempts = 6;
             for attempt in 1..=max_attempts {
                 log::info!("WARP rotation attempt {attempt}/{max_attempts}...");
                 let _ = run_warp(&warp_bin, &["--accept-tos", "disconnect"], 10).await;
@@ -335,7 +335,7 @@ impl Rotator {
                     let _ = run_warp(&warp_bin, &["--accept-tos", "mode", "proxy"], 10).await;
                     tokio::time::sleep(Duration::from_millis(300)).await;
                 }
-                let connect_ok = run_warp(&warp_bin, &["--accept-tos", "connect"], 10)
+                let connect_ok = run_warp(&warp_bin, &["--accept-tos", "connect"], 100)
                     .await
                     .map(|(ok, _, _)| ok)
                     .unwrap_or(false);

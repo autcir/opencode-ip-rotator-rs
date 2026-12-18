@@ -27,13 +27,14 @@ case "$args" in
       --sysctl net.ipv6.conf.all.disable_ipv6=0 \
       --sysctl net.ipv6.conf.all.forwarding=1 \
       -e ALLOW_NO_AUTH=1 \
+      -e ENABLE_IPV6=0 \
       -e ENDPOINT_IP=162.159.192.1:2408 \
       -e BIND_PORT=1080 \
       -p 127.0.0.1:40000:1080 \
       warp-lite:latest >/dev/null 2>&1
-    for _ in $(seq 1 30); do
+    for _ in $(seq 1 90); do
       sleep 1
-      if curl -s -m 3 --socks5-hostname 127.0.0.1:40000 https://api.ipify.org >/dev/null 2>&1; then
+      if curl -s -m 3 --socks5-hostname 127.0.0.1:40000 https://cloudflare.com/cdn-cgi/trace >/dev/null 2>&1; then
         echo "Connected"
         exit 0
       fi
