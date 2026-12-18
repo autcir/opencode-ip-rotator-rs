@@ -151,8 +151,8 @@ fn client_header_str(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 pub fn build_upstream_headers(client: &HeaderMap, endpoint: Endpoint, cfg: &Config) -> HeaderMap {
-    let session = client_header_str(client, "x-opencode-session")
-        .filter(|s| is_valid_session_id(s));
+    let session =
+        client_header_str(client, "x-opencode-session").filter(|s| is_valid_session_id(s));
     let request = client_header_str(client, "x-opencode-request");
     let project = client_header_str(client, "x-opencode-project");
     let parent = client_header_str(client, "x-opencode-parent-session-id")
@@ -175,14 +175,12 @@ pub fn build_upstream_headers(client: &HeaderMap, endpoint: Endpoint, cfg: &Conf
         insert_header(&mut headers, "anthropic-version", &version);
         for (name, value) in client.iter() {
             let lower = name.as_str().to_ascii_lowercase();
-            if lower.starts_with("anthropic-") {
-                if let Ok(v) = value.to_str() {
-                    if let Ok(hn) = HeaderName::from_bytes(lower.as_bytes()) {
-                        if let Ok(hv) = HeaderValue::from_str(v) {
-                            headers.insert(hn, hv);
-                        }
-                    }
-                }
+            if lower.starts_with("anthropic-")
+                && let Ok(v) = value.to_str()
+                && let Ok(hn) = HeaderName::from_bytes(lower.as_bytes())
+                && let Ok(hv) = HeaderValue::from_str(v)
+            {
+                headers.insert(hn, hv);
             }
         }
     }
@@ -234,10 +232,10 @@ fn is_harness_system(text: &str) -> bool {
 }
 
 fn harness_system(model_name: &str, client_system: Option<&str>, cfg: &Config) -> String {
-    if let Some(existing) = client_system {
-        if is_harness_system(existing) {
-            return existing.to_string();
-        }
+    if let Some(existing) = client_system
+        && is_harness_system(existing)
+    {
+        return existing.to_string();
     }
     let mut system = format!(
         "{HARNESS_PROMPT}\n\nYou are powered by the model named {model_name}. The exact model ID is opencode/{model_name}\nHere is some useful information about the environment you are running in:\n{}\n",
@@ -399,7 +397,12 @@ fn ensure_required_tools(body: &mut Map<String, Value>, endpoint: Endpoint) {
     }
 }
 
-pub fn apply_free_request_shape(body: &mut Value, endpoint: Endpoint, model_name: &str, cfg: &Config) {
+pub fn apply_free_request_shape(
+    body: &mut Value,
+    endpoint: Endpoint,
+    model_name: &str,
+    cfg: &Config,
+) {
     let Some(obj) = body.as_object_mut() else {
         return;
     };
@@ -411,10 +414,10 @@ pub fn apply_free_request_shape(body: &mut Value, endpoint: Endpoint, model_name
                 let mut kept: Vec<Value> = Vec::new();
                 for msg in messages.drain(..) {
                     if msg.get("role").and_then(Value::as_str) == Some("system") {
-                        if let Some(text) = msg.get("content").and_then(content_to_text) {
-                            if !text.trim().is_empty() {
-                                extras.push(text);
-                            }
+                        if let Some(text) = msg.get("content").and_then(content_to_text)
+                            && !text.trim().is_empty()
+                        {
+                            extras.push(text);
                         }
                     } else {
                         kept.push(msg);
@@ -433,10 +436,7 @@ pub fn apply_free_request_shape(body: &mut Value, endpoint: Endpoint, model_name
             if obj.get("tool_choice").map(Value::is_null).unwrap_or(true) {
                 obj.insert("tool_choice".to_string(), json!("auto"));
             }
-            let max_tokens_missing = obj
-                .get("max_tokens")
-                .map(Value::is_null)
-                .unwrap_or(true);
+            let max_tokens_missing = obj.get("max_tokens").map(Value::is_null).unwrap_or(true);
             if max_tokens_missing && obj.get("max_completion_tokens").is_none() {
                 obj.insert("max_tokens".to_string(), json!(DEFAULT_MAX_TOKENS));
             }
@@ -492,20 +492,20 @@ fn extract_error(value: &Value, depth: usize) -> Option<Value> {
     }
     match value {
         Value::Object(map) => {
-            if let Some(err) = map.get("error") {
-                if let Value::Object(err_map) = err {
-                    if err_map.get("type").map(Value::is_string).unwrap_or(false) {
-                        return Some(err.clone());
-                    }
-                    if let Some(nested) = extract_error(err, depth + 1) {
-                        return Some(nested);
-                    }
+            if let Some(err) = map.get("error")
+                && let Value::Object(err_map) = err
+            {
+                if err_map.get("type").map(Value::is_string).unwrap_or(false) {
+                    return Some(err.clone());
+                }
+                if let Some(nested) = extract_error(err, depth + 1) {
+                    return Some(nested);
                 }
             }
-            if let Some(t) = map.get("type").and_then(Value::as_str) {
-                if KNOWN_ERROR_TYPES.contains(&t) {
-                    return Some(value.clone());
-                }
+            if let Some(t) = map.get("type").and_then(Value::as_str)
+                && KNOWN_ERROR_TYPES.contains(&t)
+            {
+                return Some(value.clone());
             }
             for item in map.values() {
                 if let Some(found) = extract_error(item, depth + 1) {
@@ -540,7 +540,9 @@ pub fn classify_error(value: &Value) -> Option<&'static str> {
     let error_type = error.get("type").and_then(Value::as_str).unwrap_or("");
     match error_type {
         "FreeTierError" => Some("free_tier"),
-        "FreeUsageLimitError" | "GoUsageLimitError" | "BlackUsageLimitError"
+        "FreeUsageLimitError"
+        | "GoUsageLimitError"
+        | "BlackUsageLimitError"
         | "BudgetLimitError" => Some("free_usage_limit"),
         "RateLimitError" => Some("rate_limit"),
         _ => Some("error"),
@@ -549,7 +551,11 @@ pub fn classify_error(value: &Value) -> Option<&'static str> {
 
 pub fn error_message(value: &Value, default: &str) -> String {
     extract_error(value, 0)
-        .and_then(|e| e.get("message").and_then(Value::as_str).map(|s| s.to_string()))
+        .and_then(|e| {
+            e.get("message")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string())
+        })
         .unwrap_or_else(|| default.to_string())
 }
 
@@ -710,3 +716,153 @@ pub fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_ids_follow_opencode_shape() {
+        let id = generate_session_id();
+        assert!(is_valid_session_id(&id));
+        assert_eq!(id.len(), 30);
+        assert!(id.starts_with("ses_"));
+        assert!(id[4..16].chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(id[16..].chars().all(|c| c.is_ascii_alphanumeric()));
+        assert_ne!(id, generate_session_id());
+    }
+
+    #[test]
+    fn session_validation_rejects_malformed_ids() {
+        assert!(!is_valid_session_id(""));
+        assert!(!is_valid_session_id("ses_short"));
+        assert!(!is_valid_session_id("abc_000000000000000000000000"));
+        assert!(!is_valid_session_id(&format!("ses_{}", "z".repeat(26))));
+    }
+
+    #[test]
+    fn request_ids_have_opencode_shape() {
+        let id = generate_request_id();
+        assert_eq!(id.len(), 30);
+        assert!(id.starts_with("msg_"));
+        assert!(id[4..16].chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(&id[16..18], "0x");
+        assert!(id[18..].chars().all(|c| c.is_ascii_alphanumeric()));
+        assert_ne!(id, generate_request_id());
+    }
+
+    #[test]
+    fn retry_after_parses_seconds_http_dates_and_clamps() {
+        assert_eq!(parse_retry_after(Some("120")), Some(120));
+        assert_eq!(parse_retry_after(Some(" 0 ")), Some(0));
+        assert_eq!(parse_retry_after(Some("999999999")), Some(86_400));
+        assert_eq!(
+            parse_retry_after(Some("Wed, 21 Oct 2015 07:28:00 GMT")),
+            Some(0)
+        );
+        assert_eq!(parse_retry_after(Some("soon")), None);
+        assert_eq!(parse_retry_after(Some("")), None);
+        assert_eq!(parse_retry_after(None), None);
+    }
+
+    #[test]
+    fn errors_are_classified_by_type_and_message() {
+        let free_usage = json!({"error": {"type": "FreeUsageLimitError", "message": "limit"}});
+        assert_eq!(classify_error(&free_usage), Some("free_usage_limit"));
+        let rate = json!({"error": {"type": "RateLimitError", "message": "slow down"}});
+        assert_eq!(classify_error(&rate), Some("rate_limit"));
+        let free_tier = json!({"error": {"type": "FreeTierError", "message": "not in CLI"}});
+        assert_eq!(classify_error(&free_tier), Some("free_tier"));
+        let text_only = json!({"error": {"message": "hit FreeUsageLimitError mid-stream"}});
+        assert_eq!(classify_error(&text_only), Some("free_usage_limit"));
+        let tier_text = json!({"message": FREE_TIER_MESSAGE});
+        assert_eq!(classify_error(&tier_text), Some("free_tier"));
+        let unknown = json!({"error": {"type": "SomethingElse", "message": "boom"}});
+        assert_eq!(classify_error(&unknown), Some("error"));
+        assert_eq!(classify_error(&json!({"ok": true})), None);
+    }
+
+    #[test]
+    fn error_to_exception_maps_status_codes_and_retry_after() {
+        let rate = json!({"error": {"type": "RateLimitError", "message": "slow"}});
+        let err = error_to_exception(&rate, Some(42)).expect("rate error");
+        assert_eq!(err.kind, "rate_limit");
+        assert_eq!(err.status_code, 429);
+        assert_eq!(err.retry_after, Some(42));
+
+        let free = json!({"error": {"type": "FreeUsageLimitError", "message": "done"}});
+        let err = error_to_exception(&free, Some(42)).expect("free usage error");
+        assert_eq!(err.kind, "free_usage_limit");
+        assert_eq!(err.status_code, 429);
+        assert_eq!(err.message, "done");
+
+        let tier = json!({"error": {"type": "FreeTierError", "message": "blocked"}});
+        let err = error_to_exception(&tier, Some(42)).expect("free tier error");
+        assert_eq!(err.kind, "free_tier");
+        assert_eq!(err.status_code, 403);
+        assert_eq!(err.retry_after, None);
+
+        let other = json!({"error": {"type": "OtherError", "message": "upstream"}});
+        let err = error_to_exception(&other, None).expect("generic error");
+        assert_eq!(err.kind, "upstream_error");
+        assert_eq!(err.status_code, 502);
+        assert_eq!(error_message(&json!({}), "fallback"), "fallback");
+    }
+
+    #[test]
+    fn upstream_429_distinguishes_quota_from_rate_limit() {
+        assert_eq!(
+            classify_upstream_429(
+                &json!({"error": {"type": "RateLimitError", "message": "Too many requests"}}),
+                Some(10)
+            ),
+            ("rate_limit".to_string(), Some(10))
+        );
+        assert_eq!(
+            classify_upstream_429(&json!({"error": {"type": "FreeUsageLimitError"}}), None).0,
+            "quota"
+        );
+        assert_eq!(
+            classify_upstream_429(
+                &json!({"error": {"type": "RateLimitError", "message": "insufficient_quota"}}),
+                None
+            )
+            .0,
+            "quota"
+        );
+        assert_eq!(
+            classify_upstream_429(
+                &json!({"error": {"message": "quota exceeded for today"}}),
+                None
+            )
+            .0,
+            "quota"
+        );
+        assert_eq!(
+            classify_upstream_429(&json!({"error": {"message": "rate limit exhausted"}}), None).0,
+            "rate_limit"
+        );
+    }
+
+    #[test]
+    fn truthy_handles_all_json_shapes() {
+        assert!(!truthy(None));
+        assert!(!truthy(Some(&Value::Null)));
+        assert!(truthy(Some(&json!(true))));
+        assert!(!truthy(Some(&json!(false))));
+        assert!(!truthy(Some(&json!(0))));
+        assert!(truthy(Some(&json!(2))));
+        assert!(!truthy(Some(&json!(""))));
+        assert!(truthy(Some(&json!("x"))));
+        assert!(!truthy(Some(&json!([]))));
+        assert!(truthy(Some(&json!([1]))));
+        assert!(!truthy(Some(&json!({}))));
+        assert!(truthy(Some(&json!({"a": 1}))));
+    }
+
+    #[test]
+    fn endpoint_labels_are_stable() {
+        assert_eq!(Endpoint::Chat.label(), "chat_completions");
+        assert_eq!(Endpoint::Messages.label(), "anthropic_messages");
+        assert_eq!(Endpoint::Responses.label(), "responses");
+    }
+}

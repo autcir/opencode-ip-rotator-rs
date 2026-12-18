@@ -25,7 +25,10 @@ pub struct SseReader {
 }
 
 impl SseReader {
-    pub fn new(response: hyper::Response<hyper::body::Incoming>, read_timeout: Option<Duration>) -> Self {
+    pub fn new(
+        response: hyper::Response<hyper::body::Incoming>,
+        read_timeout: Option<Duration>,
+    ) -> Self {
         Self {
             stream: Box::pin(response_data_stream(response)),
             buf: Vec::new(),
@@ -126,10 +129,10 @@ fn accumulate_chat_chunk(payload: &Value, state: &mut ChatState) {
     if let Some(id) = non_empty_str_at(payload, "id") {
         state.id = id.to_string();
     }
-    if let Some(created) = payload.get("created").and_then(Value::as_i64) {
-        if created != 0 {
-            state.created = created;
-        }
+    if let Some(created) = payload.get("created").and_then(Value::as_i64)
+        && created != 0
+    {
+        state.created = created;
     }
     if let Some(model) = non_empty_str_at(payload, "model") {
         state.model = model.to_string();
@@ -192,12 +195,15 @@ fn accumulate_chat_chunk(payload: &Value, state: &mut ChatState) {
                         .get("index")
                         .and_then(Value::as_i64)
                         .unwrap_or(if count > 1 { pos as i64 } else { 0 });
-                    let entry = state.tool_calls.entry(index).or_insert_with(|| ChatToolCall {
-                        id: String::new(),
-                        kind: "function".to_string(),
-                        name: String::new(),
-                        arguments: String::new(),
-                    });
+                    let entry = state
+                        .tool_calls
+                        .entry(index)
+                        .or_insert_with(|| ChatToolCall {
+                            id: String::new(),
+                            kind: "function".to_string(),
+                            name: String::new(),
+                            arguments: String::new(),
+                        });
                     if let Some(id) = non_empty_str_at(tc, "id") {
                         entry.id = id.to_string();
                     }
@@ -338,7 +344,11 @@ fn take_parts(state: &mut AnthropicState, field: &str, index: i64) -> Option<Str
     }
 }
 
-fn join_anthropic_block_parts(block: &mut Map<String, Value>, state: &mut AnthropicState, index: i64) {
+fn join_anthropic_block_parts(
+    block: &mut Map<String, Value>,
+    state: &mut AnthropicState,
+    index: i64,
+) {
     for field in ["text", "thinking", "signature"] {
         if let Some(parts) = take_parts(state, field, index) {
             let existing = block
@@ -346,7 +356,10 @@ fn join_anthropic_block_parts(block: &mut Map<String, Value>, state: &mut Anthro
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            block.insert(field.to_string(), Value::String(format!("{existing}{parts}")));
+            block.insert(
+                field.to_string(),
+                Value::String(format!("{existing}{parts}")),
+            );
         }
     }
 }
@@ -388,46 +401,45 @@ fn accumulate_anthropic_event(payload: &Value, state: &mut AnthropicState) {
             let delta_type = delta.get("type").and_then(Value::as_str).unwrap_or("");
             match delta_type {
                 "text_delta" => {
-                    state
-                        .text_parts
-                        .entry(index)
-                        .or_default()
-                        .push(str_at(payload.get("delta").unwrap(), "text").unwrap_or("").to_string());
+                    state.text_parts.entry(index).or_default().push(
+                        str_at(payload.get("delta").unwrap(), "text")
+                            .unwrap_or("")
+                            .to_string(),
+                    );
                 }
                 "input_json_delta" => {
-                    state
-                        .json_buffers
-                        .entry(index)
-                        .or_default()
-                        .push(str_at(payload.get("delta").unwrap(), "partial_json").unwrap_or("").to_string());
+                    state.json_buffers.entry(index).or_default().push(
+                        str_at(payload.get("delta").unwrap(), "partial_json")
+                            .unwrap_or("")
+                            .to_string(),
+                    );
                 }
                 "thinking_delta" => {
-                    state
-                        .thinking_parts
-                        .entry(index)
-                        .or_default()
-                        .push(str_at(payload.get("delta").unwrap(), "thinking").unwrap_or("").to_string());
+                    state.thinking_parts.entry(index).or_default().push(
+                        str_at(payload.get("delta").unwrap(), "thinking")
+                            .unwrap_or("")
+                            .to_string(),
+                    );
                 }
                 "signature_delta" => {
-                    state
-                        .signature_parts
-                        .entry(index)
-                        .or_default()
-                        .push(str_at(payload.get("delta").unwrap(), "signature").unwrap_or("").to_string());
+                    state.signature_parts.entry(index).or_default().push(
+                        str_at(payload.get("delta").unwrap(), "signature")
+                            .unwrap_or("")
+                            .to_string(),
+                    );
                 }
                 "citations_delta" => {
                     if let Some(citation) = payload
                         .get("delta")
                         .and_then(|d| d.get("citation"))
                         .filter(|c| !c.is_null())
+                        && let Some(block) = state.blocks.get_mut(&index)
                     {
-                        if let Some(block) = state.blocks.get_mut(&index) {
-                            let citations = block
-                                .entry("citations".to_string())
-                                .or_insert_with(|| Value::Array(Vec::new()));
-                            if let Value::Array(items) = citations {
-                                items.push(citation.clone());
-                            }
+                        let citations = block
+                            .entry("citations".to_string())
+                            .or_insert_with(|| Value::Array(Vec::new()));
+                        if let Value::Array(items) = citations {
+                            items.push(citation.clone());
                         }
                     }
                 }
@@ -445,18 +457,18 @@ fn accumulate_anthropic_event(payload: &Value, state: &mut AnthropicState) {
                 join_anthropic_block_parts(&mut block, state, index);
                 let is_tool_use = block.get("type").and_then(Value::as_str) == Some("tool_use");
                 if is_tool_use && !buffer.is_empty() {
-                    let input = serde_json::from_str::<Value>(&buffer)
-                        .unwrap_or_else(|_| json!({}));
+                    let input =
+                        serde_json::from_str::<Value>(&buffer).unwrap_or_else(|_| json!({}));
                     block.insert("input".to_string(), input);
                 }
                 state.blocks.insert(index, block);
             }
         }
         "message_delta" => {
-            if let Some(delta) = payload.get("delta").and_then(Value::as_object) {
-                if let Some(stop_reason) = delta.get("stop_reason").filter(|v| is_truthy(v)) {
-                    state.stop_reason = Some(stop_reason.clone());
-                }
+            if let Some(delta) = payload.get("delta").and_then(Value::as_object)
+                && let Some(stop_reason) = delta.get("stop_reason").filter(|v| is_truthy(v))
+            {
+                state.stop_reason = Some(stop_reason.clone());
             }
             if let Some(usage) = payload.get("usage").and_then(Value::as_object) {
                 for (k, v) in usage {
@@ -521,11 +533,7 @@ pub async fn collect_anthropic(
     }
 
     let base = state.message;
-    let mut content: Vec<Value> = state
-        .blocks
-        .into_values()
-        .map(Value::Object)
-        .collect();
+    let mut content: Vec<Value> = state.blocks.into_values().map(Value::Object).collect();
     if content.is_empty() {
         content = state.content;
     }
@@ -633,4 +641,194 @@ pub async fn collect_responses(
         result["output_text"] = Value::String(text);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_chat_state() -> ChatState {
+        ChatState {
+            id: "chatcmpl-test".to_string(),
+            created: 0,
+            model: "fallback-model".to_string(),
+            content_parts: Vec::new(),
+            reasoning_parts: Vec::new(),
+            reasoning_details: Vec::new(),
+            refusal_parts: Vec::new(),
+            tool_calls: BTreeMap::new(),
+            finish_reason: None,
+            usage: None,
+        }
+    }
+
+    fn empty_anthropic_state() -> AnthropicState {
+        AnthropicState {
+            message: Map::new(),
+            content: Vec::new(),
+            blocks: BTreeMap::new(),
+            json_buffers: BTreeMap::new(),
+            usage: Map::new(),
+            stop_reason: None,
+            text_parts: BTreeMap::new(),
+            thinking_parts: BTreeMap::new(),
+            signature_parts: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn sse_line_parsing_skips_comments_and_non_objects() {
+        let parsed = parse_sse_line(b"data: {\"id\":\"abc\",\"n\":1}").expect("data line");
+        assert_eq!(parsed["id"], "abc");
+        let plain = parse_sse_line(b"  {\"type\":\"ping\"}  ").expect("plain json line");
+        assert_eq!(plain["type"], "ping");
+        assert!(parse_sse_line(b"[DONE]").is_none());
+        assert!(parse_sse_line(b"data: [DONE]").is_none());
+        assert!(parse_sse_line(b": keep-alive").is_none());
+        assert!(parse_sse_line(b"").is_none());
+        assert!(parse_sse_line(b"data: not-json").is_none());
+        assert!(parse_sse_line(b"data: [1,2,3]").is_none());
+    }
+
+    #[test]
+    fn chat_chunks_accumulate_into_one_completion() {
+        let mut state = empty_chat_state();
+        accumulate_chat_chunk(
+            &json!({
+                "id": "chatcmpl-1",
+                "created": 1700000000,
+                "model": "big-pickle",
+                "choices": [{"delta": {"content": "Hel", "reasoning_content": "think"}}]
+            }),
+            &mut state,
+        );
+        accumulate_chat_chunk(
+            &json!({
+                "choices": [{
+                    "delta": {
+                        "content": "lo",
+                        "tool_calls": [{
+                            "index": 0,
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "bash", "arguments": "{\"cmd\":"}
+                        }]
+                    }
+                }]
+            }),
+            &mut state,
+        );
+        accumulate_chat_chunk(
+            &json!({
+                "choices": [{
+                    "delta": {
+                        "tool_calls": [{
+                            "index": 0,
+                            "function": {"arguments": "\"ls\"}"}
+                        }]
+                    },
+                    "finish_reason": "tool_calls"
+                }],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+            }),
+            &mut state,
+        );
+
+        let result = finish_chat(state);
+        assert_eq!(result["object"], "chat.completion");
+        assert_eq!(result["id"], "chatcmpl-1");
+        assert_eq!(result["created"], 1700000000);
+        assert_eq!(result["model"], "big-pickle");
+        assert_eq!(result["choices"][0]["finish_reason"], "tool_calls");
+        assert_eq!(result["choices"][0]["message"]["content"], "Hello");
+        assert_eq!(
+            result["choices"][0]["message"]["reasoning_content"],
+            "think"
+        );
+        assert_eq!(
+            result["choices"][0]["message"]["tool_calls"][0]["function"]["name"],
+            "bash"
+        );
+        assert_eq!(
+            result["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"],
+            "{\"cmd\":\"ls\"}"
+        );
+        assert_eq!(result["usage"]["total_tokens"], 15);
+    }
+
+    #[test]
+    fn finish_chat_defaults_when_no_content_arrived() {
+        let mut state = empty_chat_state();
+        state.created = 123;
+        let result = finish_chat(state);
+        assert_eq!(result["choices"][0]["finish_reason"], "stop");
+        assert_eq!(result["choices"][0]["message"]["content"], "");
+        assert!(result.get("usage").is_none());
+    }
+
+    #[test]
+    fn anthropic_events_accumulate_text_thinking_and_tool_input() {
+        let mut state = empty_anthropic_state();
+        accumulate_anthropic_event(
+            &json!({
+                "type": "message_start",
+                "message": {"id": "msg_1", "model": "claude-x", "usage": {"input_tokens": 10}}
+            }),
+            &mut state,
+        );
+        accumulate_anthropic_event(
+            &json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+            &mut state,
+        );
+        accumulate_anthropic_event(
+            &json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hi"}}),
+            &mut state,
+        );
+        accumulate_anthropic_event(
+            &json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": " there"}}),
+            &mut state,
+        );
+        accumulate_anthropic_event(
+            &json!({"type": "content_block_stop", "index": 0}),
+            &mut state,
+        );
+
+        accumulate_anthropic_event(
+            &json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "bash", "input": {}}}),
+            &mut state,
+        );
+        accumulate_anthropic_event(
+            &json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"cmd\":"}}),
+            &mut state,
+        );
+        accumulate_anthropic_event(
+            &json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "\"ls\"}"}}),
+            &mut state,
+        );
+        accumulate_anthropic_event(
+            &json!({"type": "content_block_stop", "index": 1}),
+            &mut state,
+        );
+        accumulate_anthropic_event(
+            &json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 7}}),
+            &mut state,
+        );
+
+        assert_eq!(state.message["id"], "msg_1");
+        assert_eq!(state.blocks[&0]["text"], "Hi there");
+        assert_eq!(state.blocks[&1]["input"]["cmd"], "ls");
+        assert_eq!(state.stop_reason, Some(json!("tool_use")));
+        assert_eq!(state.usage["output_tokens"], 7);
+    }
+
+    #[test]
+    fn anthropic_deltas_before_block_start_are_ignored() {
+        let mut state = empty_anthropic_state();
+        accumulate_anthropic_event(
+            &json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "orphan"}}),
+            &mut state,
+        );
+        assert!(state.blocks.is_empty());
+        assert!(state.text_parts.is_empty());
+    }
 }

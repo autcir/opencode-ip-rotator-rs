@@ -20,10 +20,10 @@ fn any_nonzero_price(value: &Value) -> bool {
         Value::Object(map) => {
             for (key, item) in map {
                 if key == "price" {
-                    if let Some(price) = item.as_f64() {
-                        if price != 0.0 {
-                            return true;
-                        }
+                    if let Some(price) = item.as_f64()
+                        && price != 0.0
+                    {
+                        return true;
                     }
                 } else if any_nonzero_price(item) {
                     return true;
@@ -139,5 +139,57 @@ pub async fn run(state: std::sync::Arc<AppState>) {
     loop {
         refresh_once(&state).await;
         tokio::time::sleep(std::time::Duration::from_secs(interval)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn free_model(id: &str, kind: &str) -> Value {
+        json!({
+            "id": id,
+            "type": kind,
+            "cost": {"text": {"input": {"price": 0}, "output": {"price": 0}}}
+        })
+    }
+
+    #[test]
+    fn free_models_require_zero_price_everywhere() {
+        assert!(is_free_model(&free_model("big-pickle", "chat")));
+
+        let mut paid = free_model("paid", "chat");
+        paid["cost"]["text"]["input"]["price"] = json!(0.5);
+        assert!(!is_free_model(&paid));
+
+        let mut nested = free_model("audio", "chat");
+        nested["cost"]["audio"] = json!({"price": 0.01});
+        assert!(!is_free_model(&nested));
+
+        assert!(!is_free_model(&json!({"id": "no-cost"})));
+        assert!(!is_free_model(&json!({"id": "bad-cost", "cost": "free"})));
+    }
+
+    #[test]
+    fn parse_free_models_filters_paid_non_chat_and_duplicates() {
+        let payload = json!({
+            "data": [
+                free_model("big-pickle", "chat"),
+                {"id": "paid-model", "type": "chat", "cost": {"text": {"input": {"price": 1}, "output": {"price": 1}}}},
+                free_model("big-pickle", "chat"),
+                free_model("embedder", "embedding"),
+                {"id": "", "type": "chat", "cost": {"text": {"input": {"price": 0}, "output": {"price": 0}}}},
+                {"id": "chat-free-no-type", "cost": {"text": {"input": {"price": 0}, "output": {"price": 0}}}},
+                {"id": "gpt-free", "type": "chat", "cost": {"text": {"input": {"price": 0}, "output": {"price": 0}}}}
+            ]
+        });
+        let models = parse_free_models(&payload);
+        let ids: Vec<&str> = models
+            .iter()
+            .filter_map(|m| m.get("id").and_then(Value::as_str))
+            .collect();
+        assert_eq!(ids, vec!["big-pickle", "chat-free-no-type", "gpt-free"]);
+        assert!(parse_free_models(&json!({"models": []})).is_empty());
     }
 }

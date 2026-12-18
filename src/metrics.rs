@@ -58,7 +58,9 @@ impl Metrics {
             ),
         ];
         for (name, help, value) in counters {
-            out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} counter\n{name} {value}\n"));
+            out.push_str(&format!(
+                "# HELP {name} {help}\n# TYPE {name} counter\n{name} {value}\n"
+            ));
         }
         let gauges: [(&str, &str, u64); 4] = [
             (
@@ -83,7 +85,9 @@ impl Metrics {
             ),
         ];
         for (name, help, value) in gauges {
-            out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} gauge\n{name} {value}\n"));
+            out.push_str(&format!(
+                "# HELP {name} {help}\n# TYPE {name} gauge\n{name} {value}\n"
+            ));
         }
         out
     }
@@ -120,5 +124,40 @@ impl UsageStats {
         self.tokens_since_rotation.store(0, Ordering::SeqCst);
         self.requests_since_rotation.store(0, Ordering::SeqCst);
         self.rotation_scheduled.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prometheus_output_exposes_counters_and_gauges() {
+        let metrics = Metrics::new();
+        metrics.total_requests.store(3, Ordering::Relaxed);
+        metrics.successful_requests.store(2, Ordering::Relaxed);
+        let usage = UsageStats::new(12_000);
+        usage.tokens_since_rotation.store(500, Ordering::Relaxed);
+        usage.quota_hits.store(1, Ordering::Relaxed);
+
+        let text = metrics.prometheus(&usage);
+        assert!(text.contains("proxy_requests_total 3"));
+        assert!(text.contains("proxy_requests_success 2"));
+        assert!(text.contains("proxy_quota_hits 1"));
+        assert!(text.contains("proxy_tokens_since_rotation 500"));
+        assert!(text.contains("proxy_estimated_token_budget 12000"));
+    }
+
+    #[test]
+    fn reset_epoch_clears_usage_counters_and_schedule_flag() {
+        let usage = UsageStats::new(9_000);
+        usage.tokens_since_rotation.store(100, Ordering::Relaxed);
+        usage.requests_since_rotation.store(4, Ordering::Relaxed);
+        usage.rotation_scheduled.store(true, Ordering::Relaxed);
+        usage.reset_epoch();
+        assert_eq!(usage.tokens_since_rotation.load(Ordering::Relaxed), 0);
+        assert_eq!(usage.requests_since_rotation.load(Ordering::Relaxed), 0);
+        assert!(!usage.rotation_scheduled.load(Ordering::Relaxed));
+        assert_eq!(usage.estimated_budget_tokens.load(Ordering::Relaxed), 9_000);
     }
 }

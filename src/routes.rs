@@ -76,7 +76,10 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
 }
 
 async fn warp_status(state: &AppState) -> Option<Value> {
-    let url = format!("{}/status", state.cfg.warp_rotator_url.trim_end_matches('/'));
+    let url = format!(
+        "{}/status",
+        state.cfg.warp_rotator_url.trim_end_matches('/')
+    );
     let resp = state
         .short_probe
         .get(&url)

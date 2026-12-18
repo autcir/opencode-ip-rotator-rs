@@ -156,10 +156,10 @@ impl Rotator {
     }
 
     pub fn find_warp_bin(&self) -> Option<String> {
-        if let Some(configured) = &self.cfg.warp_cli {
-            if is_executable(configured) {
-                return Some(configured.clone());
-            }
+        if let Some(configured) = &self.cfg.warp_cli
+            && is_executable(configured)
+        {
+            return Some(configured.clone());
         }
         if let Ok(path) = std::env::var("PATH") {
             for dir in std::env::split_paths(&path) {
@@ -210,11 +210,11 @@ impl Rotator {
         } else {
             let _ = run_warp(&warp_bin, &["--accept-tos", "mode", "warp"], 10).await;
         }
-        if let Some((ok, _, _)) = run_warp(&warp_bin, &["--accept-tos", "connect"], 100).await {
-            if ok {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                log::info!("WARP connect command succeeded.");
-            }
+        if let Some((ok, _, _)) = run_warp(&warp_bin, &["--accept-tos", "connect"], 100).await
+            && ok
+        {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            log::info!("WARP connect command succeeded.");
         }
     }
 
@@ -265,9 +265,7 @@ impl Rotator {
         log::info!(
             "Guaranteed WARP IP rotation successful! New Verified IP: {new_ip} {flag} ({country}) (Total Rotations: {count})"
         );
-        if self.cfg.auto_recycle_threshold > 0
-            && count >= self.cfg.auto_recycle_threshold
-        {
+        if self.cfg.auto_recycle_threshold > 0 && count >= self.cfg.auto_recycle_threshold {
             self.rotation_count.store(0, Ordering::SeqCst);
             log::warn!(
                 "AUTO_RECYCLE_THRESHOLD reached ({count}/{}); rotation counter reset.",
@@ -280,7 +278,9 @@ impl Rotator {
         let _guard = match self.rotation_lock.try_lock() {
             Ok(guard) => guard,
             Err(_) => {
-                log::info!("IP rotation already in progress; skipping duplicate request ({reason}).");
+                log::info!(
+                    "IP rotation already in progress; skipping duplicate request ({reason})."
+                );
                 return false;
             }
         };
@@ -308,25 +308,15 @@ impl Rotator {
                 log::info!("WARP rotation attempt {attempt}/{max_attempts}...");
                 let _ = run_warp(&warp_bin, &["--accept-tos", "disconnect"], 10).await;
                 tokio::time::sleep(Duration::from_secs(1)).await;
-                let _ = run_warp(
-                    &warp_bin,
-                    &["--accept-tos", "registration", "delete"],
-                    10,
-                )
-                .await;
+                let _ = run_warp(&warp_bin, &["--accept-tos", "registration", "delete"], 10).await;
                 for _ in 0..10 {
                     tokio::time::sleep(Duration::from_millis(300)).await;
-                    if let Some((_, out, err)) = run_warp(
-                        &warp_bin,
-                        &["--accept-tos", "registration", "show"],
-                        10,
-                    )
-                    .await
+                    if let Some((_, out, err)) =
+                        run_warp(&warp_bin, &["--accept-tos", "registration", "show"], 10).await
+                        && (out.contains("Missing registration")
+                            || err.contains("Missing registration"))
                     {
-                        if out.contains("Missing registration") || err.contains("Missing registration")
-                        {
-                            break;
-                        }
+                        break;
                     }
                 }
                 let _ = run_warp(&warp_bin, &["--accept-tos", "registration", "new"], 10).await;
@@ -358,9 +348,7 @@ impl Rotator {
                 }
             }
         } else {
-            log::warn!(
-                "WARP CLI ('warp-cli') not found locally. Trying proxy pool rotation..."
-            );
+            log::warn!("WARP CLI ('warp-cli') not found locally. Trying proxy pool rotation...");
         }
 
         // Proxy pool fallback: find a proxy whose egress IP differs.
@@ -369,11 +357,13 @@ impl Rotator {
             let start = self.proxy_pool.len();
             for i in 0..proxies.len().min(8) {
                 let proxy = &proxies[(start + i) % proxies.len()];
-                if let Some(new_ip) = public_ip_via_proxy(proxy, false).await {
-                    if Some(&new_ip) != old_ip.as_ref() && !self.is_ip_exhausted(&new_ip) {
-                        self.on_rotated(&new_ip, &format!("{reason} (via proxy)")).await;
-                        return true;
-                    }
+                if let Some(new_ip) = public_ip_via_proxy(proxy, false).await
+                    && Some(&new_ip) != old_ip.as_ref()
+                    && !self.is_ip_exhausted(&new_ip)
+                {
+                    self.on_rotated(&new_ip, &format!("{reason} (via proxy)"))
+                        .await;
+                    return true;
                 }
             }
             log::warn!("Proxy rotation failed to provide a different IP.");
@@ -401,18 +391,17 @@ impl Rotator {
                 .current_ip()
                 .map(|ip| self.is_ip_exhausted(&ip))
                 .unwrap_or(false);
-            if let Some(t) = *last {
-                if !ignore_cooldown
-                    && !current_exhausted
-                    && self.cfg.rotate_on_429_cooldown > 0
-                    && now.duration_since(t).as_secs() < self.cfg.rotate_on_429_cooldown
-                {
-                    log::info!(
-                        "Skipping IP rotation trigger (cooldown {}s).",
-                        self.cfg.rotate_on_429_cooldown
-                    );
-                    return false;
-                }
+            if let Some(t) = *last
+                && !ignore_cooldown
+                && !current_exhausted
+                && self.cfg.rotate_on_429_cooldown > 0
+                && now.duration_since(t).as_secs() < self.cfg.rotate_on_429_cooldown
+            {
+                log::info!(
+                    "Skipping IP rotation trigger (cooldown {}s).",
+                    self.cfg.rotate_on_429_cooldown
+                );
+                return false;
             }
             *last = Some(now);
         }
@@ -442,7 +431,11 @@ fn is_executable(path: impl AsRef<std::path::Path>) -> bool {
 
 /// Runs warp-cli and returns Some((success, stdout, stderr)); None on spawn
 /// failure or timeout.
-pub async fn run_warp(bin: &str, args: &[&str], timeout_secs: u64) -> Option<(bool, String, String)> {
+pub async fn run_warp(
+    bin: &str,
+    args: &[&str],
+    timeout_secs: u64,
+) -> Option<(bool, String, String)> {
     let mut cmd = Command::new(bin);
     cmd.args(args).kill_on_drop(true);
     let child = cmd
@@ -471,49 +464,46 @@ pub async fn public_ip(client: &reqwest::Client) -> Option<String> {
         .header("User-Agent", "Mozilla/5.0")
         .send()
         .await
+        && resp.status().is_success()
+        && let Ok(v) = resp.json::<Value>().await
+        && let Some(ip) = v.get("ip").and_then(Value::as_str)
     {
-        if resp.status().is_success() {
-            if let Ok(v) = resp.json::<Value>().await {
-                if let Some(ip) = v.get("ip").and_then(Value::as_str) {
-                    return Some(ip.to_string());
-                }
-            }
-        }
+        return Some(ip.to_string());
     }
     if let Ok(resp) = client
         .get("https://ifconfig.me/ip")
         .header("User-Agent", "Mozilla/5.0")
         .send()
         .await
+        && resp.status().is_success()
+        && let Ok(text) = resp.text().await
     {
-        if resp.status().is_success() {
-            if let Ok(text) = resp.text().await {
-                let ip = text.trim();
-                if !ip.is_empty() {
-                    return Some(ip.to_string());
-                }
-            }
+        let ip = text.trim();
+        if !ip.is_empty() {
+            return Some(ip.to_string());
         }
     }
-    for url in [
-        "https://api4.my-ip.io/v2/ip.json",
-        "https://httpbin.org/ip",
-    ] {
+    for url in ["https://api4.my-ip.io/v2/ip.json", "https://httpbin.org/ip"] {
         if let Ok(resp) = client
             .get(url)
             .header("User-Agent", "Mozilla/5.0")
             .send()
             .await
+            && resp.status().is_success()
+            && let Ok(v) = resp.json::<Value>().await
         {
-            if resp.status().is_success() {
-                if let Ok(v) = resp.json::<Value>().await {
-                    if let Some(ip) = v.get("ip").and_then(Value::as_str) {
-                        return Some(ip.to_string());
-                    }
-                    if let Some(origin) = v.get("origin").and_then(Value::as_str) {
-                        return Some(origin.split(',').next().unwrap_or(origin).trim().to_string());
-                    }
-                }
+            if let Some(ip) = v.get("ip").and_then(Value::as_str) {
+                return Some(ip.to_string());
+            }
+            if let Some(origin) = v.get("origin").and_then(Value::as_str) {
+                return Some(
+                    origin
+                        .split(',')
+                        .next()
+                        .unwrap_or(origin)
+                        .trim()
+                        .to_string(),
+                );
             }
         }
     }
@@ -522,21 +512,18 @@ pub async fn public_ip(client: &reqwest::Client) -> Option<String> {
 
 pub async fn public_ip_via_proxy(proxy: &str, prefer_ipv6: bool) -> Option<String> {
     let client = probe_client(Some(proxy), Duration::from_secs(10));
-    if prefer_ipv6 {
-        if let Ok(resp) = client
+    if prefer_ipv6
+        && let Ok(resp) = client
             .get("https://ipv6.icanhazip.com")
             .header("User-Agent", "Mozilla/5.0")
             .send()
             .await
-        {
-            if resp.status().is_success() {
-                if let Ok(text) = resp.text().await {
-                    let ip = text.trim();
-                    if ip.contains(':') {
-                        return Some(ip.to_string());
-                    }
-                }
-            }
+        && resp.status().is_success()
+        && let Ok(text) = resp.text().await
+    {
+        let ip = text.trim();
+        if ip.contains(':') {
+            return Some(ip.to_string());
         }
     }
     if let Ok(resp) = client
@@ -544,28 +531,23 @@ pub async fn public_ip_via_proxy(proxy: &str, prefer_ipv6: bool) -> Option<Strin
         .header("User-Agent", "Mozilla/5.0")
         .send()
         .await
+        && resp.status().is_success()
+        && let Ok(v) = resp.json::<Value>().await
+        && let Some(ip) = v.get("ip").and_then(Value::as_str)
     {
-        if resp.status().is_success() {
-            if let Ok(v) = resp.json::<Value>().await {
-                if let Some(ip) = v.get("ip").and_then(Value::as_str) {
-                    return Some(ip.to_string());
-                }
-            }
-        }
+        return Some(ip.to_string());
     }
     if let Ok(resp) = client
         .get("https://ifconfig.me/ip")
         .header("User-Agent", "Mozilla/5.0")
         .send()
         .await
+        && resp.status().is_success()
+        && let Ok(text) = resp.text().await
     {
-        if resp.status().is_success() {
-            if let Ok(text) = resp.text().await {
-                let ip = text.trim();
-                if !ip.is_empty() {
-                    return Some(ip.to_string());
-                }
-            }
+        let ip = text.trim();
+        if !ip.is_empty() {
+            return Some(ip.to_string());
         }
     }
     None

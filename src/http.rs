@@ -1,8 +1,8 @@
 use std::error::Error;
 use std::fmt;
 use std::future::Future;
-use std::pin::Pin;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -138,11 +138,13 @@ impl Service<Uri> for SocksConnector {
         let prefer_ipv6 = self.prefer_ipv6;
         Box::pin(async move {
             let host = uri.host().ok_or("URI missing host")?.to_string();
-            let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("https") {
-                443
-            } else {
-                80
-            });
+            let port = uri
+                .port_u16()
+                .unwrap_or(if uri.scheme_str() == Some("https") {
+                    443
+                } else {
+                    80
+                });
             let (proxy_host, proxy_port) =
                 split_host_port(&proxy).ok_or("invalid SOCKS proxy URL")?;
             let proxy_addr = (proxy_host.as_str(), proxy_port);
@@ -156,15 +158,14 @@ impl Service<Uri> for SocksConnector {
                     .await
                     .map(|it| it.collect())
                     .unwrap_or_default();
-                if let Some(v6) = resolved.iter().copied().find(SocketAddr::is_ipv6) {
-                    if let Ok(Ok(stream)) = tokio::time::timeout(
+                if let Some(v6) = resolved.iter().copied().find(SocketAddr::is_ipv6)
+                    && let Ok(Ok(stream)) = tokio::time::timeout(
                         Duration::from_secs(30),
                         Socks5Stream::connect(proxy_addr, v6),
                     )
                     .await
-                    {
-                        return Ok(SocksStream(stream));
-                    }
+                {
+                    return Ok(SocksStream(stream));
                 }
             }
 

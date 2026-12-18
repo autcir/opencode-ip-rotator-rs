@@ -140,10 +140,11 @@ impl Db {
             .unwrap_or(0.0);
         match self.conn() {
             Ok(conn) => {
-                let _ = conn.execute("DELETE FROM active_flow_leases WHERE expires_at <= ?1", params![now]);
-                match conn
-                    .query_row("SELECT 1 FROM active_flow_leases LIMIT 1", [], |_| Ok(()))
-                {
+                let _ = conn.execute(
+                    "DELETE FROM active_flow_leases WHERE expires_at <= ?1",
+                    params![now],
+                );
+                match conn.query_row("SELECT 1 FROM active_flow_leases LIMIT 1", [], |_| Ok(())) {
                     Ok(()) => true,
                     Err(rusqlite::Error::QueryReturnedNoRows) => false,
                     Err(err) => {
@@ -166,21 +167,21 @@ impl Db {
 
     pub fn record_ip(&self, ip: &str, country: &str, city: &str, flag: &str) {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(conn) = self.conn() {
-            if let Err(err) = conn.execute(
+        if let Ok(conn) = self.conn()
+            && let Err(err) = conn.execute(
                 "INSERT INTO ip_history (ip, country, city, flag) VALUES (?1, ?2, ?3, ?4)",
                 params![ip, country, city, flag],
-            ) {
-                log::warn!("Failed to record IP history: {err}");
-            }
+            )
+        {
+            log::warn!("Failed to record IP history: {err}");
         }
     }
 
     pub fn get_recent_ips(&self, limit: usize) -> Vec<Value> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::new();
-        if let Ok(conn) = self.conn() {
-            if let Ok(mut stmt) = conn.prepare(
+        if let Ok(conn) = self.conn()
+            && let Ok(mut stmt) = conn.prepare(
                 "SELECT timestamp, ip, country, city, flag FROM ip_history ORDER BY id DESC LIMIT ?1",
             ) {
                 let rows = stmt.query_map(params![limit as i64], |row| {
@@ -198,32 +199,31 @@ impl Db {
                     }
                 }
             }
-        }
         out
     }
 
     pub fn record_quota_observation(&self, ip: &str, tokens: u64) {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(conn) = self.conn() {
-            if let Err(err) = conn.execute(
+        if let Ok(conn) = self.conn()
+            && let Err(err) = conn.execute(
                 "INSERT INTO quota_observations (ip, tokens) VALUES (?1, ?2)",
                 params![ip, tokens as i64],
-            ) {
-                log::warn!("Failed to record quota observation: {err}");
-            }
+            )
+        {
+            log::warn!("Failed to record quota observation: {err}");
         }
     }
 
     pub fn max_quota_observation(&self) -> u64 {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(conn) = self.conn() {
-            if let Ok(value) = conn.query_row(
+        if let Ok(conn) = self.conn()
+            && let Ok(value) = conn.query_row(
                 "SELECT COALESCE(MAX(tokens), 0) FROM quota_observations",
                 [],
                 |row| row.get::<_, i64>(0),
-            ) {
-                return value.max(0) as u64;
-            }
+            )
+        {
+            return value.max(0) as u64;
         }
         0
     }
@@ -231,21 +231,20 @@ impl Db {
     pub fn get_quota_observations(&self, limit: usize) -> Vec<Value> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::new();
-        if let Ok(conn) = self.conn() {
-            if let Ok(mut stmt) = conn.prepare(
+        if let Ok(conn) = self.conn()
+            && let Ok(mut stmt) = conn.prepare(
                 "SELECT timestamp, ip, tokens FROM quota_observations ORDER BY id DESC LIMIT ?1",
-            ) {
-                if let Ok(rows) = stmt.query_map(params![limit as i64], |row| {
-                    Ok(json!({
-                        "timestamp": row.get::<_, Option<String>>(0)?,
-                        "ip": row.get::<_, Option<String>>(1)?,
-                        "tokens": row.get::<_, i64>(2)?,
-                    }))
-                }) {
-                    for row in rows.flatten() {
-                        out.push(row);
-                    }
-                }
+            )
+            && let Ok(rows) = stmt.query_map(params![limit as i64], |row| {
+                Ok(json!({
+                    "timestamp": row.get::<_, Option<String>>(0)?,
+                    "ip": row.get::<_, Option<String>>(1)?,
+                    "tokens": row.get::<_, i64>(2)?,
+                }))
+            })
+        {
+            for row in rows.flatten() {
+                out.push(row);
             }
         }
         out
@@ -260,8 +259,8 @@ impl Db {
     ) {
         let total = prompt_tokens + completion_tokens;
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(conn) = self.conn() {
-            if let Err(err) = conn.execute(
+        if let Ok(conn) = self.conn()
+            && let Err(err) = conn.execute(
                 "INSERT INTO model_usage (model_name, requests, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd)
                  VALUES (?1, 1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(model_name) DO UPDATE SET
@@ -274,17 +273,16 @@ impl Db {
             ) {
                 log::warn!("Failed to record model usage: {err}");
             }
-        }
     }
 
     pub fn load_all_usage(&self) -> Map<String, Value> {
         let mut out = Map::new();
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(conn) = self.conn() {
-            if let Ok(mut stmt) = conn.prepare(
+        if let Ok(conn) = self.conn()
+            && let Ok(mut stmt) = conn.prepare(
                 "SELECT model_name, requests, prompt_tokens, completion_tokens, total_tokens, estimated_cost_usd FROM model_usage",
-            ) {
-                if let Ok(rows) = stmt.query_map([], |row| {
+            )
+                && let Ok(rows) = stmt.query_map([], |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         json!({
@@ -300,8 +298,80 @@ impl Db {
                         out.insert(name, value);
                     }
                 }
-            }
-        }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_db() -> PathBuf {
+        let n = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "opencode-ip-rotator-db-test-{}-{}.db",
+            std::process::id(),
+            n
+        ))
+    }
+
+    fn cleanup(path: &PathBuf) {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(path.with_extension("db-shm"));
+        let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+    }
+
+    #[test]
+    fn quota_observations_roundtrip_and_keep_maximum() {
+        let path = temp_db();
+        let db = Db::new(path.clone());
+        db.init();
+        assert_eq!(db.max_quota_observation(), 0);
+        db.record_quota_observation("1.1.1.1", 1_000);
+        db.record_quota_observation("2.2.2.2", 5_000);
+        assert_eq!(db.max_quota_observation(), 5_000);
+        let rows = db.get_quota_observations(10);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["tokens"], 5_000);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn ip_history_and_model_usage_roundtrip() {
+        let path = temp_db();
+        let db = Db::new(path.clone());
+        db.init();
+        db.record_ip("203.0.113.7", "Italy", "Salerno", "IT");
+        let recent = db.get_recent_ips(5);
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0]["ip"], "203.0.113.7");
+        assert_eq!(recent[0]["country"], "Italy");
+
+        db.record_usage("big-pickle", 10, 5, 0.0);
+        db.record_usage("big-pickle", 20, 5, 0.0);
+        let usage = db.load_all_usage();
+        assert_eq!(usage["big-pickle"]["requests"], 2);
+        assert_eq!(usage["big-pickle"]["prompt_tokens"], 30);
+        assert_eq!(usage["big-pickle"]["completion_tokens"], 10);
+        assert_eq!(usage["big-pickle"]["total_tokens"], 40);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn flow_leases_block_rotation_only_while_active() {
+        let path = temp_db();
+        let db = Db::new(path.clone());
+        db.init();
+        assert!(!db.has_active_flow_leases());
+        assert!(db.acquire_flow_lease("lease-1", 60));
+        assert!(db.has_active_flow_leases());
+        assert!(db.release_flow_lease("lease-1"));
+        assert!(!db.has_active_flow_leases());
+        cleanup(&path);
     }
 }

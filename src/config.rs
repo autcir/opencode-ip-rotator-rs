@@ -69,7 +69,7 @@ pub struct Config {
     pub warp_cli: Option<String>,
     pub warp_autoconnect: bool,
 
-#[allow(dead_code)]
+    #[allow(dead_code)]
     pub opencode_channel: String,
     pub opencode_version: String,
     pub opencode_client_name: String,
@@ -151,13 +151,23 @@ impl Config {
                 env::var("METRICS_DB_PATH")
                     .ok()
                     .filter(|v| !v.trim().is_empty())
-                    .unwrap_or_else(|| default_data_dir.join("metrics.db").to_string_lossy().into_owned()),
+                    .unwrap_or_else(|| {
+                        default_data_dir
+                            .join("metrics.db")
+                            .to_string_lossy()
+                            .into_owned()
+                    }),
             ),
             proxy_list_file: PathBuf::from(
                 env::var("PROXY_LIST_FILE")
                     .ok()
                     .filter(|v| !v.trim().is_empty())
-                    .unwrap_or_else(|| default_data_dir.join("proxies.txt").to_string_lossy().into_owned()),
+                    .unwrap_or_else(|| {
+                        default_data_dir
+                            .join("proxies.txt")
+                            .to_string_lossy()
+                            .into_owned()
+                    }),
             ),
             proxy_list_env: env::var("PROXY_LIST").unwrap_or_default(),
             custom_outbound_proxy: env::var("CUSTOM_OUTBOUND_PROXY")
@@ -177,7 +187,10 @@ impl Config {
             rotate_wait_for_flows_secs: env_u64("ROTATE_WAIT_FOR_FLOWS", 60),
             rotate_max_attempts: env_u64("ROTATE_MAX_ATTEMPTS", 3).max(1) as u32,
             exhausted_ip_ttl_secs: env_u64("EXHAUSTED_IP_TTL", 600),
-            rotator_token: env::var("ROTATOR_TOKEN").unwrap_or_default().trim().to_string(),
+            rotator_token: env::var("ROTATOR_TOKEN")
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
 
             warp_check_endpoint: env_str("WARP_CHECK_ENDPOINT", "https://opencode.ai"),
             warp_check_interval: env_u64("WARP_CHECK_INTERVAL", 15),
@@ -201,7 +214,10 @@ impl Config {
     }
 
     pub fn chat_url(&self) -> String {
-        format!("{}/chat/completions", self.zen_target_base.trim_end_matches('/'))
+        format!(
+            "{}/chat/completions",
+            self.zen_target_base.trim_end_matches('/')
+        )
     }
 
     pub fn responses_url(&self) -> String {
@@ -214,14 +230,14 @@ impl Config {
 
     pub fn bumped_user_agent(&self) -> String {
         let parts: Vec<&str> = self.opencode_version.split('.').collect();
-        if parts.len() >= 2 {
-            if let (Ok(major), Ok(minor)) = (parts[0].parse::<u64>(), parts[1].parse::<u64>()) {
-                return self.user_agent.replacen(
-                    &format!("opencode/{}", self.opencode_version),
-                    &format!("opencode/{}.{}.0", major, minor + 1),
-                    1,
-                );
-            }
+        if parts.len() >= 2
+            && let (Ok(major), Ok(minor)) = (parts[0].parse::<u64>(), parts[1].parse::<u64>())
+        {
+            return self.user_agent.replacen(
+                &format!("opencode/{}", self.opencode_version),
+                &format!("opencode/{}.{}.0", major, minor + 1),
+                1,
+            );
         }
         self.user_agent()
     }

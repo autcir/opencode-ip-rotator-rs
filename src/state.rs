@@ -64,14 +64,13 @@ impl AppState {
         if !self.cfg.default_model_override.is_empty() {
             return self.cfg.default_model_override.clone();
         }
-        if let Ok(models) = self.models.read() {
-            if let Some(id) = models
+        if let Ok(models) = self.models.read()
+            && let Some(id) = models
                 .first()
                 .and_then(|m| m.get("id"))
                 .and_then(Value::as_str)
-            {
-                return id.to_string();
-            }
+        {
+            return id.to_string();
         }
         self.cfg.default_model.clone()
     }
@@ -122,17 +121,16 @@ impl AppState {
         if threshold == 0 || now < threshold {
             return;
         }
-        if self
-            .usage
-            .rotation_scheduled
-            .swap(true, Ordering::SeqCst)
-        {
+        if self.usage.rotation_scheduled.swap(true, Ordering::SeqCst) {
             return;
         }
         let state = self.clone();
         log::info!(
             "Token budget threshold reached ({now}/{threshold} tokens on IP {}); rotating IP preemptively.",
-            state.rotator.current_ip().unwrap_or_else(|| "unknown".to_string())
+            state
+                .rotator
+                .current_ip()
+                .unwrap_or_else(|| "unknown".to_string())
         );
         tokio::spawn(async move {
             // Let in-flight streams finish so rotation does not cut them off.
@@ -144,13 +142,21 @@ impl AppState {
                 waited += 1;
             }
             if state.rotator.has_active_flow_leases() {
-                log::info!("Active streams still running after {waited}s; deferring preemptive rotation.");
-                state.usage.rotation_scheduled.store(false, Ordering::SeqCst);
+                log::info!(
+                    "Active streams still running after {waited}s; deferring preemptive rotation."
+                );
+                state
+                    .usage
+                    .rotation_scheduled
+                    .store(false, Ordering::SeqCst);
                 return;
             }
             let ok = state.rotator.rotate("Token budget threshold reached").await;
             if !ok {
-                state.usage.rotation_scheduled.store(false, Ordering::SeqCst);
+                state
+                    .usage
+                    .rotation_scheduled
+                    .store(false, Ordering::SeqCst);
             }
         });
     }
@@ -173,7 +179,9 @@ impl AppState {
         if observed < self.cfg.auto_rotate_min_tokens {
             log::info!(
                 "Free quota hit on IP {} after only {observed} tracked tokens; not updating budget estimate.",
-                self.rotator.current_ip().unwrap_or_else(|| "unknown".to_string())
+                self.rotator
+                    .current_ip()
+                    .unwrap_or_else(|| "unknown".to_string())
             );
             return;
         }
@@ -192,5 +200,73 @@ impl AppState {
                 self.auto_rotate_threshold()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_DB: AtomicU64 = AtomicU64::new(0);
+
+    fn test_state(configure: impl FnOnce(&mut Config)) -> Arc<AppState> {
+        let mut cfg = Config::from_env();
+        let n = NEXT_DB.fetch_add(1, Ordering::Relaxed);
+        cfg.metrics_db_path = std::env::temp_dir().join(format!(
+            "opencode-ip-rotator-state-{}-{}.db",
+            std::process::id(),
+            n
+        ));
+        cfg.proxy_list_file = cfg.metrics_db_path.with_extension("proxies.txt");
+        cfg.default_model = "fallback-model".to_string();
+        cfg.default_model_override = String::new();
+        cfg.auto_rotate_tokens = 0;
+        cfg.auto_rotate_preempt_ratio = 0.85;
+        configure(&mut cfg);
+        Arc::new(AppState::new(cfg))
+    }
+
+    #[tokio::test]
+    async fn auto_rotate_threshold_uses_learned_budget_and_ratio() {
+        let state = test_state(|_| {});
+        assert_eq!(state.auto_rotate_threshold(), 0);
+        state
+            .usage
+            .estimated_budget_tokens
+            .store(10_000, Ordering::Relaxed);
+        assert_eq!(state.auto_rotate_threshold(), 8_500);
+        state
+            .usage
+            .estimated_budget_tokens
+            .store(1, Ordering::Relaxed);
+        assert_eq!(state.auto_rotate_threshold(), 1);
+    }
+
+    #[tokio::test]
+    async fn fixed_token_threshold_overrides_learned_budget() {
+        let state = test_state(|cfg| cfg.auto_rotate_tokens = 5_000);
+        state
+            .usage
+            .estimated_budget_tokens
+            .store(10_000, Ordering::Relaxed);
+        assert_eq!(state.auto_rotate_threshold(), 5_000);
+    }
+
+    #[tokio::test]
+    async fn default_model_prefers_override_then_discovery_then_config() {
+        let state = test_state(|_| {});
+        assert_eq!(state.get_default_model(), "fallback-model");
+        state
+            .models
+            .write()
+            .expect("models lock")
+            .push(json!({"id": "big-pickle"}));
+        assert_eq!(state.get_default_model(), "big-pickle");
+        assert_eq!(state.discovered_model_ids(), vec!["big-pickle".to_string()]);
+
+        let overridden = test_state(|cfg| cfg.default_model_override = "forced-model".to_string());
+        assert_eq!(overridden.get_default_model(), "forced-model");
     }
 }

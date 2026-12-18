@@ -11,15 +11,16 @@ use serde_json::{Value, json};
 use crate::http::{collect_body, upstream_client};
 use crate::protocol::{
     Endpoint, UpstreamApiError, apply_free_request_shape, build_upstream_headers,
-    classify_upstream_429, error_to_exception, retry_after_from_headers,
-    truthy,
+    classify_upstream_429, error_to_exception, retry_after_from_headers, truthy,
 };
 use crate::state::AppState;
-use crate::stream::{
-    CollectError, SseReader, collect_anthropic, collect_chat, collect_responses,
-};
+use crate::stream::{CollectError, SseReader, collect_anthropic, collect_chat, collect_responses};
 
-pub fn json_response(status: u16, value: &Value, extra_headers: Vec<(&'static str, String)>) -> Response {
+pub fn json_response(
+    status: u16,
+    value: &Value,
+    extra_headers: Vec<(&'static str, String)>,
+) -> Response {
     let body = serde_json::to_vec(value).unwrap_or_else(|_| b"{}".to_vec());
     let mut builder = Response::builder()
         .status(StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY))
@@ -76,7 +77,10 @@ impl FlowGuard {
     }
 
     fn mark_stream(&mut self) {
-        self.state.metrics.active_flows.fetch_add(1, Ordering::SeqCst);
+        self.state
+            .metrics
+            .active_flows
+            .fetch_add(1, Ordering::SeqCst);
         self.counted_stream = true;
     }
 }
@@ -84,7 +88,10 @@ impl FlowGuard {
 impl Drop for FlowGuard {
     fn drop(&mut self) {
         if self.counted_stream {
-            self.state.metrics.active_flows.fetch_sub(1, Ordering::SeqCst);
+            self.state
+                .metrics
+                .active_flows
+                .fetch_sub(1, Ordering::SeqCst);
         }
         let state = self.state.clone();
         let lease_id = std::mem::take(&mut self.lease_id);
@@ -151,7 +158,9 @@ fn observe_stream_line(state: &Arc<AppState>, line: &[u8], last_total: &mut i64)
     state.record_usage_tokens(delta as u64);
 }
 
-fn sse_passthrough_stream(state: StreamState) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static {
+fn sse_passthrough_stream(
+    state: StreamState,
+) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static {
     stream::unfold(state, |mut st| async move {
         let line = if let Some(first) = st.pending.take() {
             Some(first)
@@ -213,13 +222,12 @@ pub async fn forward(
         .unwrap_or("")
         .to_string();
     let discovered = state.discovered_model_ids();
-    let model_name = if raw_model.is_empty()
-        || (!discovered.is_empty() && !discovered.contains(&raw_model))
-    {
-        state.get_default_model()
-    } else {
-        raw_model
-    };
+    let model_name =
+        if raw_model.is_empty() || (!discovered.is_empty() && !discovered.contains(&raw_model)) {
+            state.get_default_model()
+        } else {
+            raw_model
+        };
     payload["model"] = Value::String(model_name.clone());
     apply_free_request_shape(&mut payload, endpoint, &model_name, &state.cfg);
 
@@ -240,7 +248,10 @@ pub async fn forward(
     let (response, _proxy_used) = loop {
         let proxy = state.next_outbound_proxy().await;
         if proxy.is_none() && state.cfg.require_outbound_proxy {
-            state.metrics.failed_requests.fetch_add(1, Ordering::Relaxed);
+            state
+                .metrics
+                .failed_requests
+                .fetch_add(1, Ordering::Relaxed);
             return json_response(
                 502,
                 &json!({"error": {
@@ -262,7 +273,10 @@ pub async fn forward(
         {
             Ok(request) => request,
             Err(err) => {
-                state.metrics.failed_requests.fetch_add(1, Ordering::Relaxed);
+                state
+                    .metrics
+                    .failed_requests
+                    .fetch_add(1, Ordering::Relaxed);
                 log::error!("Failed building upstream request for {url}: {err}");
                 return json_response(
                     502,
@@ -285,7 +299,10 @@ pub async fn forward(
         {
             Ok(Ok(resp)) => resp,
             Ok(Err(err)) => {
-                state.metrics.failed_requests.fetch_add(1, Ordering::Relaxed);
+                state
+                    .metrics
+                    .failed_requests
+                    .fetch_add(1, Ordering::Relaxed);
                 log::error!("Failed connecting to upstream {url}: {err}");
                 return json_response(
                     502,
@@ -298,7 +315,10 @@ pub async fn forward(
                 );
             }
             Err(_) => {
-                state.metrics.failed_requests.fetch_add(1, Ordering::Relaxed);
+                state
+                    .metrics
+                    .failed_requests
+                    .fetch_add(1, Ordering::Relaxed);
                 log::error!("Timed out connecting to upstream {url}");
                 return json_response(
                     502,
@@ -380,14 +400,13 @@ pub async fn forward(
         if status >= 400 {
             let retry_seconds = retry_after_from_headers(response.headers());
             let raw_body = collect_body(response).await;
-            let mut payload_value: Value =
-                serde_json::from_slice(&raw_body).unwrap_or_else(|_| {
-                    json!({"error": {
-                        "message": format!("Upstream returned HTTP {status}."),
-                        "type": "upstream_error",
-                        "code": status
-                    }})
-                });
+            let mut payload_value: Value = serde_json::from_slice(&raw_body).unwrap_or_else(|_| {
+                json!({"error": {
+                    "message": format!("Upstream returned HTTP {status}."),
+                    "type": "upstream_error",
+                    "code": status
+                }})
+            });
             if !payload_value.is_object() {
                 payload_value = json!({"error": {
                     "message": format!("Upstream returned HTTP {status}."),
@@ -395,7 +414,10 @@ pub async fn forward(
                     "code": status
                 }});
             }
-            state.metrics.failed_requests.fetch_add(1, Ordering::Relaxed);
+            state
+                .metrics
+                .failed_requests
+                .fetch_add(1, Ordering::Relaxed);
             if let Some(err) = error_to_exception(&payload_value, retry_seconds) {
                 log::warn!(
                     "Upstream error for model '{model_name}': kind={} status={status} message={}",
@@ -463,17 +485,16 @@ pub async fn forward(
         let raw_text = String::from_utf8_lossy(&first_line).trim().to_string();
         if raw_text.starts_with('{')
             && (raw_text.contains("FreeUsageLimitError") || raw_text.contains("error"))
+            && let Ok(err_json) = serde_json::from_str::<Value>(&raw_text)
         {
-            if let Ok(err_json) = serde_json::from_str::<Value>(&raw_text) {
-                if err_json.get("error").is_some() {
-                    if let Some(err) = error_to_exception(&err_json, retry_after) {
-                        return upstream_error_response(&err);
-                    }
-                }
-                log::debug!(
-                    "First stream chunk looks like an error but did not classify; passing through."
-                );
+            if err_json.get("error").is_some()
+                && let Some(err) = error_to_exception(&err_json, retry_after)
+            {
+                return upstream_error_response(&err);
             }
+            log::debug!(
+                "First stream chunk looks like an error but did not classify; passing through."
+            );
         }
 
         guard.mark_stream();
