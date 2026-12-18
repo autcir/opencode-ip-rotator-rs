@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <defs>
+    <radialGradient id="glow" cx="78%" cy="18%" r="62%">
+      <stop offset="0%" stop-color="#3ddc97" stop-opacity="0.20"/>
+      <stop offset="55%" stop-color="#3ddc97" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#0b0f14" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1f2a37" stroke-width="1" opacity="0.45"/>
+    </pattern>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3ddc97" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#1f2a37" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="640" fill="#0b0f14"/>
+  <rect width="1280" height="640" fill="url(#grid)"/>
+  <rect width="1280" height="640" fill="url(#glow)"/>
+
+  <!-- Left: identity -->
+  <g font-family="'JetBrainsMono Nerd Font', 'Liberation Mono', monospace">
+    <rect x="72" y="78" width="318" height="38" rx="19" fill="#121821" stroke="#1f2a37"/>
+    <circle cx="96" cy="97" r="5" fill="#3ddc97"/>
+    <text x="112" y="103" font-size="15" fill="#8b98a5" letter-spacing="1.2">RUST · CLOUDFLARE WARP</text>
+
+    <text x="70" y="232" font-size="84" font-weight="700" fill="#e6edf3" letter-spacing="-3">opencode</text>
+    <text x="70" y="322" font-size="84" font-weight="700" fill="#3ddc97" letter-spacing="-3">ip-rotator</text>
+
+    <text x="74" y="384" font-size="23" fill="#e6edf3">Proxy for OpenCode Zen free-tier models.</text>
+    <text x="74" y="418" font-size="23" fill="#8b98a5">Rotates your WARP IP before the quota wall.</text>
+
+    <g font-size="15" fill="#e6edf3">
+      <rect x="72" y="486" width="250" height="40" rx="10" fill="#121821" stroke="#1f2a37"/>
+      <text x="90" y="511">OpenAI + Anthropic API</text>
+      <rect x="334" y="486" width="206" height="40" rx="10" fill="#121821" stroke="#1f2a37"/>
+      <text x="352" y="511">Learned token budget</text>
+      <rect x="552" y="486" width="196" height="40" rx="10" fill="#121821" stroke="#1f2a37"/>
+      <text x="570" y="511">Live dashboard</text>
+    </g>
+
+    <text x="74" y="582" font-size="17" fill="#8b98a5">github.com/autcir/opencode-ip-rotator-rs</text>
+  </g>
+
+  <!-- Right: terminal card -->
+  <g font-family="'JetBrainsMono Nerd Font', 'Liberation Mono', monospace">
+    <rect x="762" y="94" width="458" height="452" rx="18" fill="#0f141c" stroke="url(#edge)" stroke-width="1.5"/>
+    <rect x="762" y="94" width="458" height="46" rx="18" fill="#121821"/>
+    <rect x="762" y="122" width="458" height="18" fill="#121821"/>
+    <line x1="762" y1="140" x2="1220" y2="140" stroke="#1f2a37"/>
+    <circle cx="790" cy="117" r="5" fill="#ff6b6b"/>
+    <circle cx="810" cy="117" r="5" fill="#f2b84b"/>
+    <circle cx="830" cy="117" r="5" fill="#3ddc97"/>
+    <text x="852" y="122" font-size="14" fill="#8b98a5">opencode-ip-rotator</text>
+
+    <g font-size="18">
+      <text x="790" y="190" fill="#8b98a5">$ <tspan fill="#e6edf3">opencode-ip-rotator</tspan></text>
+      <text x="790" y="232" fill="#3ddc97">✓</text>
+      <text x="816" y="232" fill="#e6edf3">WARP connected</text>
+      <text x="790" y="276" fill="#3ddc97">✓</text>
+      <text x="816" y="276" fill="#e6edf3">egress IP</text>
+      <text x="930" y="276" fill="#8b98a5">2a09:bac1:3a40::1f7</text>
+      <text x="790" y="320" fill="#3ddc97">✓</text>
+      <text x="816" y="320" fill="#e6edf3">learned budget</text>
+      <text x="1002" y="320" fill="#8b98a5">100k tok/IP</text>
+      <text x="790" y="364" fill="#3ddc97">→</text>
+      <text x="816" y="364" fill="#e6edf3">rotate at</text>
+      <text x="936" y="364" fill="#8b98a5">85,000 tokens (85%)</text>
+      <text x="790" y="408" fill="#ff6b6b">!</text>
+      <text x="816" y="408" fill="#f2b84b">upstream 429 — rotating</text>
+      <text x="790" y="452" fill="#3ddc97">✓</text>
+      <text x="816" y="452" fill="#e6edf3">new egress IP</text>
+      <text x="978" y="452" fill="#8b98a5">2a09:bac5:5a9::6</text>
+      <text x="790" y="500" fill="#8b98a5">stream leases kept · SQLite metrics</text>
+    </g>
+    <rect x="790" y="514" width="10" height="20" fill="#3ddc97" opacity="0.85"/>
+  </g>
+</svg>

@@ -1,0 +1,22 @@
+services:
+  rotator:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - BIND_ADDR=0.0.0.0
+      - PORT=8000
+      - ROTATOR_BIND=0.0.0.0
+      - ROTATOR_PORT=8001
+      - WARP_AUTOCONNECT=false
+      # - WARP_PROXY_URL=socks5h://host.docker.internal:40000
+      # Rotate your own WARP identity from inside the container by mounting the
+      # Docker socket and the warp-cli shim:
+      #   volumes:
+      #     - /var/run/docker.sock:/var/run/docker.sock
+      #     - ./warp-docker-cli:/usr/local/bin/warp-docker-cli
+      #   environment:
+      #     - WARP_CLI=/usr/local/bin/warp-docker-cli

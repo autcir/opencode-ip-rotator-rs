@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: opencode-ip-rotator-linux-x86_64.tar.gz
+          - os: ubuntu-latest
+            target: x86_64-pc-windows-gnu
+            artifact: opencode-ip-rotator-windows-x86_64.zip
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake clang libclang-dev perl make pkg-config gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+
+      - name: Add target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build release
+        run: cargo build --release --locked --target ${{ matrix.target }}
+        env:
+          CMAKE_TOOLCHAIN_FILE: ${{ github.workspace }}/cmake/mingw-w64-toolchain.cmake
+
+      - name: Package Linux
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: |
+          mkdir -p dist
+          tar -C target/${{ matrix.target }}/release -czf dist/${{ matrix.artifact }} opencode-ip-rotator
+
+      - name: Package Windows
+        if: matrix.target == 'x86_64-pc-windows-gnu'
+        run: |
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/opencode-ip-rotator.exe dist/
+          cp /usr/x86_64-w64-mingw32/bin/libstdc++-6.dll dist/
+          cp /usr/x86_64-w64-mingw32/bin/libgcc_s_seh-1.dll dist/
+          cp /usr/x86_64-w64-mingw32/bin/libwinpthread-1.dll dist/
+          cd dist && zip -r ${{ matrix.artifact }} opencode-ip-rotator.exe libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll
+
+      - name: Create release and upload assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: false

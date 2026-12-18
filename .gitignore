@@ -3,4 +3,7 @@
 /bin
 /proxies.txt
 *.bak
-
+*.exe
+*.dll
+/dist
+.env

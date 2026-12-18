@@ -1,89 +1,169 @@
 # opencode-ip-rotator-rs
 
-A Rust proxy for OpenCode Zen free-tier models that automatically rotates your egress IP through Cloudflare WARP when the upstream returns HTTP 429 or when the learned per-IP token budget is about to run out.
+[![CI](https://github.com/autcir/opencode-ip-rotator-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/autcir/opencode-ip-rotator-rs/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/autcir/opencode-ip-rotator-rs)](https://github.com/autcir/opencode-ip-rotator-rs/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Rust edition 2024](https://img.shields.io/badge/rust-edition%202024-orange)](https://doc.rust-lang.org/edition-guide/rust-2024/index.html)
 
-It exposes OpenAI- and Anthropic-compatible endpoints so OpenCode (or any compatible client) can point at it unchanged:
+A Rust reverse proxy for OpenCode Zen free-tier models. It speaks OpenAI- and
+Anthropic-compatible APIs, forwards every request through Cloudflare WARP, and
+rotates your egress IP the moment the upstream returns HTTP 429 or the learned
+per-IP free token budget runs low.
 
-- `POST /v1/chat/completions`
-- `POST /v1/messages`
-- `POST /v1/responses`
-- `GET  /v1/models`
-- `GET  /health` / `GET /status`
-- `GET  /metrics`, `GET /usage`, `GET /dashboard`
+OpenCode (or any compatible client) keeps pointing at one stable local endpoint:
+the proxy handles quotas, IP rotation, model discovery and usage metrics behind
+the scenes.
 
-The admin API on port `8001` (`POST /rotate`, `GET /health`, `GET /status`) lets you force a fresh WARP identity.
+![Live dashboard showing verified IP, location, rotation count and model usage](docs/dashboard.png)
 
-## How it works
+## Features
 
-- Forwards requests to the OpenCode Zen inference endpoints using the client's own headers.
-- Detects `429` / quota exhaustion responses and rotates the Cloudflare WARP registration (new WireGuard identity → new egress IP).
-- Learns the per-IP free token budget from real quota hits and rotates preemptively at a configurable ratio.
-- Persists usage and learned budget in a local SQLite database (`data/metrics.db`).
-- Optional outbound proxy pool (`data/proxies.txt` or `PROXY_LIST`), WARP health checks, periodic rotation, and a small live dashboard at `/dashboard`.
-
-## Requirements
-
-- Rust (edition 2024) and Cargo
-- Docker (for the WARP SOCKS5 container) and a `warp-lite:latest` image exposing SOCKS5 on port `1080`
-- The `warp-docker-cli` shim on your `PATH` (or point `WARP_CLI` at it). It is a drop-in `warp-cli` replacement that recreates the `opencode-warp` container to rotate the WARP registration and listens on `127.0.0.1:40000`.
+- OpenAI-compatible `POST /v1/chat/completions`, `POST /v1/responses`, `GET /v1/models`
+- Anthropic-compatible `POST /v1/messages`
+- Health, status, Prometheus-style `/metrics` and usage endpoints
+- Built-in live dashboard at `/dashboard`
+- Automatic IP rotation on HTTP 429 / quota exhaustion, with cooldown
+- Preemptive rotation at a fraction of the learned per-IP token budget
+- Learned budget persisted in SQLite (`data/metrics.db`)
+- Optional outbound proxy pool (`proxies.txt`, `PROXY_LIST`, `CUSTOM_OUTBOUND_PROXY`)
+- Cloudflare WARP SOCKS5 egress via `warp-cli` (Linux, macOS, Windows)
+- Periodic rotation and WARP health-check loops
+- Admin API on a separate port (`POST /rotate`, `GET /status`)
+- Cross-compiled binaries for Linux x86_64 and Windows x86_64
 
 ## Quick start
 
+### Linux / macOS
+
 ```bash
-# 1. Build the proxy
+git clone https://github.com/autcir/opencode-ip-rotator-rs.git
+cd opencode-ip-rotator-rs
 cargo build --release
-
-# 2. Put the warp-cli shim on PATH (or set WARP_CLI)
 export WARP_CLI="$PWD/warp-docker-cli"
-
-# 3. Run it
 PORT=8000 ROTATOR_PORT=8001 ./target/release/opencode-ip-rotator
 ```
 
-Then point your OpenCode client at `http://127.0.0.1:8000/v1` and open `http://127.0.0.1:8000/dashboard` for live metrics.
+`warp-docker-cli` is the included `warp-cli` shim backed by the
+`warp-lite:latest` Docker container (SOCKS5 on `127.0.0.1:40000`). Without
+WARP, the proxy still works on your direct IP or via `proxies.txt`.
+
+Point OpenCode at `http://127.0.0.1:8000/v1` and open
+`http://127.0.0.1:8000/dashboard` for live metrics.
+
+### Docker
+
+```bash
+docker build -t opencode-ip-rotator .
+docker run -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 \
+  -v "$PWD/data:/app/data" \
+  -e WARP_AUTOCONNECT=false \
+  -e WARP_PROXY_URL=socks5h://host.docker.internal:40000 \
+  opencode-ip-rotator
+```
+
+### Windows
+
+```powershell
+.\opencode-ip-rotator.exe
+```
+
+Set `WARP_CLI` to Cloudflare's `warp-cli.exe` (usually under
+`C:\Program Files\Cloudflare\Cloudflare WARP\`) so the proxy can rotate your
+WARP registration. Without WARP, it runs on your direct IP or via
+`proxies.txt`. Keep the MinGW runtime DLLs (`libstdc++-6.dll`,
+`libgcc_s_seh-1.dll`, `libwinpthread-1.dll`) next to the executable.
 
 ## Configuration
 
-All settings come from environment variables; sensible defaults are built in.
+All settings come from environment variables.
 
-| Variable | Default | Purpose |
+| Variable | Default | Meaning |
 | --- | --- | --- |
-| `BIND_ADDR` / `PORT` | `127.0.0.1` / `8000` | Proxy listener |
+| `BIND_ADDR` / `PORT` | `127.0.0.1` / `8000` | Public proxy listener |
 | `ROTATOR_BIND` / `ROTATOR_PORT` | `127.0.0.1` / `8001` | Admin API listener |
-| `OPENCODE_ZEN_TARGET_BASE` | `https://opencode.ai/inference/openai/v1` | Upstream OpenAI-compatible base |
-| `OPENCODE_ANTHROPIC_URL` | `https://opencode.ai/inference/anthropic/v1/messages` | Upstream Anthropic endpoint |
-| `OPENCODE_MODELS_URL` | `https://opencode.ai/inference/v1/models` | Upstream model list |
+| `OPENCODE_ZEN_TARGET_BASE` | `https://opencode.ai/inference/openai/v1` | OpenAI-compatible upstream base |
+| `OPENCODE_ANTHROPIC_URL` | `https://opencode.ai/inference/anthropic/v1/messages` | Anthropic upstream endpoint |
+| `OPENCODE_MODELS_URL` | `https://opencode.ai/inference/v1/models` | Model discovery endpoint |
 | `DEFAULT_MODEL` | `big-pickle` | Fallback model name |
-| `WARP_PROXY_URL` | `socks5h://127.0.0.1:40000` | Local WARP SOCKS5 egress |
+| `WARP_PROXY_URL` | `socks5h://127.0.0.1:40000` | WARP SOCKS5 egress |
 | `WARP_CHECK_ENDPOINT` | `https://opencode.ai` | Endpoint used to verify egress health |
-| `WARP_CLI` | unset | Path to `warp-cli` shim |
+| `WARP_CLI` | unset | Path to `warp-cli` shim or client |
+| `WARP_AUTOCONNECT` | `true` | Connect WARP at startup |
 | `ROTATE_ON_429` | `true` | Rotate on quota responses |
-| `AUTO_ROTATE_TOKENS` | `0` | Fixed token threshold (0 = use learned budget) |
-| `AUTO_ROTATE_PREEMPT_RATIO` | `0.85` | Fraction of learned budget that triggers preemptive rotation |
-| `AUTO_ROTATE_MIN_TOKENS` | `2000` | Minimum observed tokens before learning a budget |
-| `ROTATOR_TOKEN` | empty | Optional bearer token for the admin API |
+| `ROTATE_ON_429_COOLDOWN` | `30` | Seconds between 429-triggered rotations |
+| `AUTO_ROTATE_TOKENS` | `0` | Fixed token threshold (0 = learned budget) |
+| `AUTO_ROTATE_PREEMPT_RATIO` | `0.85` | Fraction of learned budget that triggers rotation |
+| `AUTO_ROTATE_MIN_TOKENS` | `2000` | Minimum observed tokens before learning |
+| `ROTATE_MAX_ATTEMPTS` | `3` | WARP registration attempts per rotation |
+| `ROTATOR_TOKEN` | empty | Optional token for `POST /rotate` (sent as `X-Rotator-Token`) |
 | `METRICS_DB_PATH` | `data/metrics.db` | SQLite metrics path |
-| `PROXY_LIST_FILE` | `data/proxies.txt` | Optional outbound proxy list |
+| `PROXY_LIST_FILE` | `data/proxies.txt` | Outbound proxy list |
 | `CUSTOM_OUTBOUND_PROXY` | empty | Single custom outbound proxy |
-| `REQUIRE_OUTBOUND_PROXY` | `false` | Fail if no outbound proxy is configured |
+| `REQUIRE_OUTBOUND_PROXY` | `false` | Fail if no outbound proxy |
 
-See `src/config.rs` for the complete list, including rotation cooldowns, timeouts, and WARP autoconnect options.
+See `src/config.rs` for rotation cooldowns, timeouts and WARP options.
 
-## Repository layout
+## API
 
-- `src/config.rs` — environment configuration
-- `src/routes.rs` — proxy and admin routes
-- `src/upstream.rs`, `src/protocol.rs`, `src/stream.rs` — request forwarding and protocol translation
-- `src/rotator.rs` — WARP lifecycle, health checks, IP rotation
-- `src/proxy_pool.rs`, `src/discovery.rs` — outbound proxy pool and model discovery
-- `src/db.rs`, `src/metrics.rs`, `src/state.rs` — SQLite persistence and runtime metrics
-- `src/dashboard.html` — built-in live dashboard
-- `warp-docker-cli` — Cloudflare WARP `warp-cli` shim backed by Docker
+```
+POST /v1/chat/completions   OpenAI-compatible chat
+POST /v1/messages           Anthropic-compatible messages
+POST /v1/responses          OpenAI Responses API
+GET  /v1/models             Discovered free models
+GET  /health                Proxy health
+GET  /status                Proxy status
+GET  /metrics               Prometheus-style text metrics
+GET  /usage                 Per-session usage snapshot
+GET  /dashboard             Live dashboard
+```
 
-## Legal note
+Admin API (`127.0.0.1:8001`):
 
-This project is an independent tool and is not affiliated with OpenCode or Cloudflare. Respect the terms of service of any service you use and use it responsibly.
+```
+GET  /health
+GET  /status                Current IP and rotation history
+POST /rotate                Force a fresh WARP identity (X-Rotator-Token if set)
+```
+
+## Architecture
+
+- `config.rs` - environment configuration
+- `routes.rs` - HTTP routes (axum)
+- `upstream.rs` - request forwarding to OpenCode Zen
+- `protocol.rs` / `stream.rs` - OpenAI/Anthropic protocol translation
+- `rotator.rs` - WARP lifecycle, health checks, IP rotation
+- `proxy_pool.rs` / `discovery.rs` - outbound proxies and model discovery
+- `db.rs` / `metrics.rs` / `state.rs` - SQLite persistence and runtime metrics
+- `dashboard.html` - built-in live dashboard
+
+## Limits and honest notes
+
+- This is an independent tool, not affiliated with OpenCode or Cloudflare.
+- Respect the terms of service of the services you use.
+- Free-tier quotas change without notice; the proxy learns from real 429s but
+  cannot guarantee uninterrupted access.
+- The Linux release binary is built on `ubuntu-latest` and links against the
+  system glibc; the Windows binary is cross-compiled with MinGW and ships with
+  `libstdc++-6.dll`, `libgcc_s_seh-1.dll` and `libwinpthread-1.dll`.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports, feature ideas and pull
+requests are welcome.
+
+## Security
+
+See [SECURITY.md](SECURITY.md). Report vulnerabilities through GitHub Private
+Vulnerability Reporting.
+
+## Code of conduct
+
+See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT - see [LICENSE](LICENSE).

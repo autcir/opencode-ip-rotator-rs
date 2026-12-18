@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2024"
 description = "OpenAI/Anthropic-compatible proxy for OpenCode Zen free-tier models with automatic Cloudflare WARP egress IP rotation on HTTP 429"
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/autcir/opencode-ip-rotator-rs"
+homepage = "https://github.com/autcir/opencode-ip-rotator-rs"
+keywords = ["opencode", "opencode-zen", "cloudflare-warp", "ip-rotator", "proxy", "openai-api", "anthropic-api", "rate-limit", "axum", "sqlite", "free-tier"]
+categories = ["network-programming", "web-programming::http-server"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }

@@ -1,0 +1,36 @@
+name: Bug report
+description: File a bug for opencode-ip-rotator-rs
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Thanks for reporting! Please fill in as much as you can."
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Which release or commit are you running?
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Linux, macOS, Windows, Docker?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What did you do, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: Paste log lines around the error.
+      render: shell
