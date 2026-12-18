@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenCode IP Rotator</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b0f14;
+    --panel: #121821;
+    --border: #1f2a37;
+    --text: #e6edf3;
+    --muted: #8b98a5;
+    --accent: #3ddc97;
+    --warn: #f2b84b;
+    --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  main { max-width: 1080px; margin: 0 auto; padding: 28px 20px 48px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0; letter-spacing: .3px; }
+  h2 { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .8px; margin: 0 0 12px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 24px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .card .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .7px; }
+  .card .value { font-size: 22px; font-weight: 600; margin-top: 4px; word-break: break-all; }
+  .card .hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .ok { color: var(--accent); }
+  .warn { color: var(--warn); }
+  .bad { color: var(--bad); }
+  section { margin-top: 28px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+  th { color: var(--muted); font-weight: 500; text-transform: uppercase; letter-spacing: .6px; font-size: 11px; }
+  tr:last-child td { border-bottom: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; font-size: 12px; color: var(--text); }
+  .empty { color: var(--muted); font-size: 12.5px; padding: 10px 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>OpenCode IP Rotator</h1>
+      <div class="sub">OpenAI / Anthropic compatible proxy for OpenCode Zen free-tier models</div>
+    </div>
+    <div class="sub" id="updated">loading…</div>
+  </header>
+
+  <div class="grid">
+    <div class="card"><div class="label">Verified egress IP</div><div class="value" id="ip">—</div><div class="hint" id="loc"></div></div>
+    <div class="card"><div class="label">Rotator</div><div class="value" id="rotator">—</div><div class="hint" id="rotations">0 rotations</div></div>
+    <div class="card"><div class="label">Uptime</div><div class="value" id="uptime">—</div><div class="hint" id="flows">0 active streams</div></div>
+    <div class="card"><div class="label">Requests</div><div class="value" id="total">—</div><div class="hint" id="reqbreak">—</div></div>
+    <div class="card"><div class="label">Free models</div><div class="value" id="models-count">—</div><div class="hint">auto-discovered</div></div>
+    <div class="card"><div class="label">Tokens IP</div><div class="value" id="tokens">—</div><div class="hint" id="tokenbudget">—</div></div>
+  </div>
+
+  <section>
+    <h2>Models</h2>
+    <div class="chips" id="models"></div>
+  </section>
+
+  <section>
+    <h2>Recent egress IPs</h2>
+    <table>
+      <thead><tr><th>Time</th><th>IP</th><th>Country</th><th>City</th></tr></thead>
+      <tbody id="ips"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Model usage</h2>
+    <table>
+      <thead><tr><th>Model</th><th>Requests</th><th>Prompt tokens</th><th>Completion tokens</th><th>Total tokens</th></tr></thead>
+      <tbody id="usage"></tbody>
+    </table>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => (n ?? 0).toLocaleString('en-US');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtUptime = (s) => {
+  s = s || 0;
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+  return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${sec}s` : `${sec}s`;
+};
+
+async function refresh() {
+  try {
+    const [stats, metrics] = await Promise.all([
+      fetch('/dashboard/stats').then(r => r.json()),
+      fetch('/metrics').then(r => r.json()),
+    ]);
+    const loc = stats.location || {};
+    $('ip').textContent = stats.verified_ip || metrics.verified_public_ip || 'unknown';
+    $('loc').textContent = [loc.flag, loc.country, loc.city].filter(Boolean).join(' ') || 'location unavailable';
+    const online = stats.rotator_status === 'online';
+    $('rotator').textContent = online ? 'online' : 'unavailable';
+    $('rotator').className = 'value ' + (online ? 'ok' : 'warn');
+    $('rotations').textContent = `${fmt(stats.rotation_count)} rotations`;
+    $('uptime').textContent = fmtUptime(stats.uptime_seconds);
+    $('total').textContent = fmt(stats.total_requests);
+    $('reqbreak').textContent = `${fmt(stats.successful_requests)} ok · ${fmt(stats.rate_limited_requests)} 429 · ${fmt(stats.failed_requests)} failed`;
+    $('reqbreak').className = 'hint ' + (stats.rate_limited_requests > 0 ? 'warn' : '');
+    $('models-count').textContent = fmt(stats.active_models_count);
+    $('tokens').textContent = fmt(stats.tokens_since_rotation);
+    const budget = stats.auto_rotate_threshold_tokens > 0
+      ? `rotates at ${fmt(stats.auto_rotate_threshold_tokens)}`
+      : (stats.estimated_budget_tokens > 0 ? `learned budget ${fmt(stats.estimated_budget_tokens)}` : 'budget not learned yet');
+    $('tokenbudget').textContent = budget + (stats.quota_hits ? ` · ${fmt(stats.quota_hits)} quota hits` : '');
+
+    const models = stats.models || [];
+    $('models').innerHTML = models.length
+      ? models.map(m => `<span class="chip">${esc(m.id)}</span>`).join('')
+      : '<span class="empty">no models discovered yet</span>';
+
+    const ips = stats.recent_ips || [];
+    $('ips').innerHTML = ips.length
+      ? ips.map(r => `<tr><td>${esc(r.timestamp)}</td><td>${esc(r.ip)}</td><td>${esc(r.flag)} ${esc(r.country)}</td><td>${esc(r.city)}</td></tr>`).join('')
+      : '<tr><td colspan="4" class="empty">no rotations recorded yet</td></tr>';
+
+    const usage = Object.entries(stats.model_usage || {});
+    $('usage').innerHTML = usage.length
+      ? usage.map(([name, u]) => `<tr><td>${esc(name)}</td><td>${fmt(u.requests)}</td><td>${fmt(u.prompt_tokens)}</td><td>${fmt(u.completion_tokens)}</td><td>${fmt(u.total_tokens)}</td></tr>`).join('')
+      : '<tr><td colspan="5" class="empty">no usage recorded yet</td></tr>';
+
+    $('updated').textContent = 'updated ' + new Date().toLocaleTimeString();
+  } catch (e) {
+    $('updated').textContent = 'connection error';
+  }
+}
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

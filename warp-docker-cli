@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# warp-cli shim backed by the warp-lite Docker container.
+# Provides a Cloudflare WARP SOCKS5 egress on 127.0.0.1:40000 and rotates it
+# by recreating the container (fresh WireGuard registration -> fresh WARP IP).
+set -u
+
+args="$*"
+
+case "$args" in
+  *"status"*)
+    if [ "$(docker inspect -f '{{.State.Running}}' opencode-warp 2>/dev/null)" = "true" ]; then
+      printf 'Status: Connected\nMode: Proxy\n'
+    else
+      printf 'Status: Disconnected\nMode: Proxy\n'
+    fi
+    exit 0
+    ;;
+  *"registration show"*)
+    echo "Missing registration"
+    exit 0
+    ;;
+  *" connect"*)
+    docker rm -f opencode-warp >/dev/null 2>&1 || true
+    docker run -d --name opencode-warp --restart unless-stopped \
+      --cap-add NET_ADMIN \
+      --sysctl net.ipv4.conf.all.src_valid_mark=1 \
+      --sysctl net.ipv6.conf.all.disable_ipv6=0 \
+      --sysctl net.ipv6.conf.all.forwarding=1 \
+      -e ALLOW_NO_AUTH=1 \
+      -e ENDPOINT_IP=162.159.192.1:2408 \
+      -e BIND_PORT=1080 \
+      -p 127.0.0.1:40000:1080 \
+      warp-lite:latest >/dev/null 2>&1
+    for _ in $(seq 1 30); do
+      sleep 1
+      if curl -s -m 3 --socks5-hostname 127.0.0.1:40000 https://api.ipify.org >/dev/null 2>&1; then
+        echo "Connected"
+        exit 0
+      fi
+    done
+    echo "Timed out waiting for warp-lite SOCKS proxy" >&2
+    exit 1
+    ;;
+  *)
+    exit 0
+    ;;
+esac
