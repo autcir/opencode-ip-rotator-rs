@@ -163,6 +163,16 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for components and data flow.
 - `db.rs` / `metrics.rs` / `state.rs` - SQLite persistence and runtime metrics
 - `dashboard.html` - built-in live dashboard (compiled only with the `dashboard` feature)
 
+## Omarchy bar widget
+
+This proxy has an Omarchy Shell bar widget: [autcir/omarchy-ip-rotator](https://github.com/autcir/omarchy-ip-rotator). It shows the verified WARP egress IP and rotation count in the bar (hover: IP and rotations), opens a popup panel with quota usage, recent IPs and one-click rotation, and exposes a shortcut to `/dashboard`. Install with:
+
+```sh
+omarchy plugin add https://github.com/autcir/omarchy-ip-rotator --enable
+```
+
+The widget points at a running proxy on `127.0.0.1:8000` (admin API on `127.0.0.1:8001`), exactly the defaults of this project.
+
 ## Limits and honest notes
 
 - This is an independent tool, not affiliated with OpenCode or Cloudflare.
