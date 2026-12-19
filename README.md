@@ -152,6 +152,8 @@ POST /rotate                Force a fresh WARP identity (X-Rotator-Token if set)
 
 ## Architecture
 
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for components and data flow.
+
 - `config.rs` - environment configuration
 - `routes.rs` - HTTP routes (axum)
 - `upstream.rs` - request forwarding to OpenCode Zen
@@ -184,6 +186,10 @@ Vulnerability Reporting.
 ## Code of conduct
 
 See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## Releasing
+
+See [RELEASING.md](RELEASING.md).
 
 ## Changelog
 
