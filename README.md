@@ -165,13 +165,21 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for components and data flow.
 
 ## Omarchy bar widget
 
-This proxy has an Omarchy Shell bar widget: [autcir/omarchy-ip-rotator](https://github.com/autcir/omarchy-ip-rotator). It shows the verified WARP egress IP and rotation count in the bar (hover: IP and rotations), opens a popup panel with quota usage, recent IPs and one-click rotation, and exposes a shortcut to `/dashboard`. Install with:
+This repository ships an Omarchy Shell bar widget at its root: it shows the verified WARP egress IP and rotation count in the bar (hover: IP and rotations), opens a popup panel with quota usage, recent IPs and one-click rotation, and exposes a shortcut to `/dashboard`. It targets Omarchy 4.5 and 4.6+ (Qt 6.12), including horizontal and vertical bars.
+
+Install the plugin:
 
 ```sh
-omarchy plugin add https://github.com/autcir/omarchy-ip-rotator --enable
+omarchy plugin add https://github.com/autcir/opencode-ip-rotator-rs --enable
 ```
 
-The widget points at a running proxy on `127.0.0.1:8000` (admin API on `127.0.0.1:8001`), exactly the defaults of this project.
+Remove it:
+
+```sh
+omarchy plugin remove io.github.autcir.ip-rotator
+```
+
+After a source change, update the installed checkout with `omarchy plugin update`. The widget points at a running proxy on `127.0.0.1:8000` (admin API on `127.0.0.1:8001`), exactly the defaults of this project.
 
 ## Limits and honest notes
 

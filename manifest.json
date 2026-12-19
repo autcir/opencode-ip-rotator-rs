@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.autcir.ip-rotator",
+  "name": "IP Rotator",
+  "version": "1.1.2",
+  "author": "autcir",
+  "license": "MIT",
+  "description": "OpenCode IP Rotator in the Omarchy bar: verified WARP egress IP, learned quota budget and one-click rotation, with a full status panel and a shortcut to the live dashboard.",
+  "homepage": "https://github.com/autcir/omarchy-ip-rotator",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "IP Rotator",
+    "description": "Verified egress IP, quota budget and one-click IP rotation for opencode-ip-rotator.",
+    "category": "Developer Tools",
+    "aliases": ["opencode", "warp", "proxy", "ip", "vpn"],
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "interval": 30,
+      "proxyUrl": "http://127.0.0.1:8000",
+      "adminUrl": "http://127.0.0.1:8001",
+      "token": ""
+    },
+    "schema": [
+      {
+        "key": "interval",
+        "type": "int",
+        "label": "Refresh every (seconds)",
+        "min": 5,
+        "max": 600,
+        "defaultValue": 30
+      },
+      {
+        "key": "proxyUrl",
+        "type": "string",
+        "label": "Proxy base URL",
+        "defaultValue": "http://127.0.0.1:8000"
+      },
+      {
+        "key": "adminUrl",
+        "type": "string",
+        "label": "Admin base URL",
+        "defaultValue": "http://127.0.0.1:8001"
+      },
+      {
+        "key": "token",
+        "type": "string",
+        "label": "Admin token (ROTATOR_TOKEN, optional)",
+        "defaultValue": ""
+      }
+    ]
+  }
+}
