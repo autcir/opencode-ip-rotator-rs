@@ -139,16 +139,48 @@ impl Rotator {
             .unwrap_or_default()
     }
 
-    /// Public IP actually used for upstream requests: through WARP's SOCKS
-    /// proxy when it is reachable, otherwise the direct host egress IP.
-    pub async fn egress_ip(&self) -> Option<String> {
-        if self.proxy_pool.warp_proxy_available().await {
-            let proxy = self.cfg.warp_proxy_url.clone();
-            if let Some(ip) = public_ip_via_proxy(&proxy, self.cfg.warp_force_ipv6).await {
-                return Some(ip);
+    /// Verifies the egress IP through WARP's SOCKS proxy regardless of the
+    /// current cooldown, updating WARP health from the result. Returns None
+    /// only when the WARP path itself is unusable.
+    pub async fn warp_egress_ip(&self) -> Option<String> {
+        let proxy = self.cfg.warp_proxy_url.clone();
+        let timeout = Duration::from_secs(self.cfg.warp_probe_timeout.max(1));
+        match tokio::time::timeout(
+            timeout,
+            public_ip_via_proxy(&proxy, self.cfg.warp_force_ipv6, timeout),
+        )
+        .await
+        {
+            Ok(Some(ip)) => {
+                self.proxy_pool.mark_warp_healthy();
+                Some(ip)
+            }
+            _ => {
+                self.proxy_pool.mark_warp_failed();
+                log::warn!(
+                    "WARP SOCKS egress probe failed; marking WARP unhealthy for {}s.",
+                    self.cfg.warp_failure_cooldown.max(1)
+                );
+                None
             }
         }
-        public_ip(&self.probe).await
+    }
+
+    /// Returns the public egress IP and whether it was verified through WARP
+    /// or falls back to the direct host connection.
+    pub async fn egress_details(&self) -> (Option<String>, &'static str) {
+        if self.proxy_pool.warp_proxy_available().await
+            && let Some(ip) = self.warp_egress_ip().await
+        {
+            return (Some(ip), "warp");
+        }
+        (public_ip(&self.probe).await, "direct")
+    }
+
+    /// Public IP actually used for upstream requests: through WARP's SOCKS
+    /// proxy when it is reachable and healthy, otherwise the direct host egress IP.
+    pub async fn egress_ip(&self) -> Option<String> {
+        self.egress_details().await.0
     }
 
     pub fn has_active_flow_leases(&self) -> bool {
@@ -331,7 +363,7 @@ impl Rotator {
                     .unwrap_or(false);
                 if connect_ok {
                     tokio::time::sleep(Duration::from_secs(3)).await;
-                    if let Some(new_ip) = self.egress_ip().await {
+                    if let Some(new_ip) = self.warp_egress_ip().await {
                         if Some(&new_ip) == old_ip.as_ref() {
                             log::warn!(
                                 "Attempt {attempt}: Assigned IP ({new_ip}) was identical to old IP; retrying fresh registration..."
@@ -357,7 +389,8 @@ impl Rotator {
             let start = self.proxy_pool.len();
             for i in 0..proxies.len().min(8) {
                 let proxy = &proxies[(start + i) % proxies.len()];
-                if let Some(new_ip) = public_ip_via_proxy(proxy, false).await
+                if let Some(new_ip) =
+                    public_ip_via_proxy(proxy, false, Duration::from_secs(10)).await
                     && Some(&new_ip) != old_ip.as_ref()
                     && !self.is_ip_exhausted(&new_ip)
                 {
@@ -510,8 +543,12 @@ pub async fn public_ip(client: &reqwest::Client) -> Option<String> {
     None
 }
 
-pub async fn public_ip_via_proxy(proxy: &str, prefer_ipv6: bool) -> Option<String> {
-    let client = probe_client(Some(proxy), Duration::from_secs(10));
+pub async fn public_ip_via_proxy(
+    proxy: &str,
+    prefer_ipv6: bool,
+    timeout: Duration,
+) -> Option<String> {
+    let client = probe_client(Some(proxy), timeout);
     if prefer_ipv6
         && let Ok(resp) = client
             .get("https://ipv6.icanhazip.com")
@@ -615,17 +652,41 @@ pub async fn health_check_loop(rotator: Arc<Rotator>) {
     let endpoint = rotator.cfg.warp_check_endpoint.clone();
     let initial_delay = rotator.cfg.warp_retry_delay.max(1);
     let max_retries = rotator.cfg.warp_max_retries;
-    log::info!("Health check monitor started. Endpoint: {endpoint} (Interval: {interval}s)");
+    let warp_timeout = Duration::from_secs(rotator.cfg.warp_probe_timeout.max(1));
+    let warp_probe = probe_client(Some(&rotator.cfg.warp_proxy_url), warp_timeout);
+    log::info!(
+        "Health check monitor started. Endpoint: {endpoint} (Interval: {interval}s, WARP proxy: {})",
+        rotator.cfg.warp_proxy_url
+    );
     let mut retry_count: u32 = 0;
     loop {
-        match rotator
-            .probe
+        let warp_tcp_reachable = rotator.proxy_pool.warp_proxy_tcp_reachable().await;
+        let (client, timeout) = if warp_tcp_reachable {
+            (&warp_probe, warp_timeout)
+        } else {
+            (&rotator.probe, Duration::from_secs(10))
+        };
+        let probe_result = client
             .head(&endpoint)
             .header("User-Agent", "WARP-Guard/1.0")
-            .timeout(Duration::from_secs(10))
+            .timeout(timeout)
             .send()
-            .await
-        {
+            .await;
+        if warp_tcp_reachable {
+            match &probe_result {
+                Ok(_) => rotator.proxy_pool.mark_warp_healthy(),
+                Err(_) => {
+                    rotator.proxy_pool.mark_warp_failed();
+                    log::warn!(
+                        "Health probe through WARP SOCKS failed; marking WARP unhealthy for {}s.",
+                        rotator.cfg.warp_failure_cooldown.max(1)
+                    );
+                }
+            }
+        } else if !rotator.proxy_pool.warp_in_cooldown() {
+            rotator.proxy_pool.mark_warp_failed();
+        }
+        match probe_result {
             Ok(resp) => {
                 let status = resp.status().as_u16();
                 if status == 429 {

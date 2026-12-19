@@ -41,6 +41,7 @@ pub struct Config {
     pub default_model_override: String,
     pub model_discovery_interval: u64,
     pub stream_timeout: u64,
+    pub upstream_connect_timeout: u64,
 
     pub warp_rotator_url: String,
     pub metrics_db_path: PathBuf,
@@ -66,6 +67,8 @@ pub struct Config {
     pub auto_recycle_threshold: u64,
     pub warp_proxy_url: String,
     pub warp_force_ipv6: bool,
+    pub warp_failure_cooldown: u64,
+    pub warp_probe_timeout: u64,
     pub warp_cli: Option<String>,
     pub warp_autoconnect: bool,
 
@@ -145,6 +148,7 @@ impl Config {
                 .to_string(),
             model_discovery_interval: env_u64("MODEL_DISCOVERY_INTERVAL", 300),
             stream_timeout: env_u64("STREAM_TIMEOUT", 600),
+            upstream_connect_timeout: env_u64("UPSTREAM_CONNECT_TIMEOUT", 8).max(1),
 
             warp_rotator_url: env_str("WARP_ROTATOR_URL", "http://127.0.0.1:8001"),
             metrics_db_path: PathBuf::from(
@@ -199,7 +203,9 @@ impl Config {
             warp_max_retries: env_u64("WARP_MAX_RETRIES", 5) as u32,
             auto_recycle_threshold: env_u64("AUTO_RECYCLE_THRESHOLD", 50),
             warp_proxy_url: env_str("WARP_PROXY_URL", "socks5h://127.0.0.1:40000"),
-            warp_force_ipv6: env_bool("WARP_FORCE_IPV6", true),
+            warp_force_ipv6: env_bool("WARP_FORCE_IPV6", false),
+            warp_failure_cooldown: env_u64("WARP_FAILURE_COOLDOWN", 60),
+            warp_probe_timeout: env_u64("WARP_PROBE_TIMEOUT", 5).max(1),
             warp_cli,
             warp_autoconnect: env_bool("WARP_AUTOCONNECT", true),
 

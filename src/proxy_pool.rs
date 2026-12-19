@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, RwLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::config::Config;
 
@@ -11,6 +11,8 @@ pub struct ProxyPool {
     env_list: String,
     custom_proxy: String,
     warp_proxy_url: String,
+    warp_failure_cooldown: Duration,
+    warp_unhealthy_until: Mutex<Option<Instant>>,
     pool: RwLock<Vec<String>>,
     index: AtomicUsize,
     loaded: Mutex<bool>,
@@ -43,6 +45,8 @@ impl ProxyPool {
             env_list: cfg.proxy_list_env.clone(),
             custom_proxy: cfg.custom_outbound_proxy.clone(),
             warp_proxy_url: cfg.warp_proxy_url.clone(),
+            warp_failure_cooldown: Duration::from_secs(cfg.warp_failure_cooldown.max(1)),
+            warp_unhealthy_until: Mutex::new(None),
             pool: RwLock::new(Vec::new()),
             index: AtomicUsize::new(0),
             loaded: Mutex::new(false),
@@ -155,7 +159,39 @@ impl ProxyPool {
         None
     }
 
-    pub async fn warp_proxy_available(&self) -> bool {
+    /// True while WARP is inside the failure cooldown after its SOCKS egress
+    /// proved unusable; requests go straight to the direct host IP meanwhile.
+    pub fn warp_in_cooldown(&self) -> bool {
+        let mut guard = self
+            .warp_unhealthy_until
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(until) = *guard {
+            if Instant::now() < until {
+                return true;
+            }
+            *guard = None;
+        }
+        false
+    }
+
+    pub fn mark_warp_failed(&self) {
+        let mut guard = self
+            .warp_unhealthy_until
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = Some(Instant::now() + self.warp_failure_cooldown);
+    }
+
+    pub fn mark_warp_healthy(&self) {
+        let mut guard = self
+            .warp_unhealthy_until
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = None;
+    }
+
+    pub async fn warp_proxy_tcp_reachable(&self) -> bool {
         let Some((host, port)) = split_host_port(&self.warp_proxy_url) else {
             return false;
         };
@@ -168,6 +204,10 @@ impl ProxyPool {
             .await,
             Ok(Ok(_))
         )
+    }
+
+    pub async fn warp_proxy_available(&self) -> bool {
+        !self.warp_in_cooldown() && self.warp_proxy_tcp_reachable().await
     }
 }
 

@@ -66,11 +66,12 @@ async fn main() {
     }
     state.proxy_pool.load(true);
     state.rotator.ensure_warp_ready().await;
-    let initial_ip = state.rotator.egress_ip().await;
+    let (initial_ip, initial_route) = state.rotator.egress_details().await;
     state.rotator.set_current_ip(initial_ip.clone());
     log::info!(
-        "Initial verified egress IP: {}",
-        initial_ip.unwrap_or_else(|| "unknown".to_string())
+        "Initial verified egress IP: {} (via {})",
+        initial_ip.unwrap_or_else(|| "unknown".to_string()),
+        initial_route
     );
 
     tokio::spawn(discovery::run(state.clone()));
