@@ -21,7 +21,7 @@ the scenes.
 - OpenAI-compatible `POST /v1/chat/completions`, `POST /v1/responses`, `GET /v1/models`
 - Anthropic-compatible `POST /v1/messages`
 - Health, status, Prometheus-style `/metrics` and usage endpoints
-- Built-in live dashboard at `/dashboard`
+- Optional built-in live dashboard at `/dashboard` (Cargo feature `dashboard`, enabled by default)
 - Automatic IP rotation on HTTP 429 / quota exhaustion, with cooldown
 - Preemptive rotation at a fraction of the learned per-IP token budget
 - Learned budget persisted in SQLite (`data/metrics.db`)
@@ -50,6 +50,16 @@ WARP, the proxy still works on your direct IP or via `proxies.txt`.
 
 Point OpenCode at `http://127.0.0.1:8000/v1` and open
 `http://127.0.0.1:8000/dashboard` for live metrics.
+
+For a headless install (for example, a node running OpenCode workers only) build
+without the dashboard:
+
+```bash
+cargo build --release --locked --no-default-features
+```
+
+That binary keeps `/health`, `/status`, `/metrics`, `/usage`, `/v1/*` and the
+admin port, while `/dashboard` and `/dashboard/stats` answer `404 Not Found`.
 
 ### Docker
 
@@ -126,8 +136,11 @@ GET  /health                Proxy health
 GET  /status                Proxy status
 GET  /metrics               Prometheus-style text metrics
 GET  /usage                 Per-session usage snapshot
-GET  /dashboard             Live dashboard
+GET  /dashboard             Live dashboard (feature `dashboard`, on by default)
 ```
+
+Dashboard routes (`/dashboard` and `/dashboard/stats`) are compiled only with the
+`dashboard` feature. `--no-default-features` removes them and returns `404`.
 
 Admin API (`127.0.0.1:8001`):
 
@@ -146,7 +159,7 @@ POST /rotate                Force a fresh WARP identity (X-Rotator-Token if set)
 - `rotator.rs` - WARP lifecycle, health checks, IP rotation
 - `proxy_pool.rs` / `discovery.rs` - outbound proxies and model discovery
 - `db.rs` / `metrics.rs` / `state.rs` - SQLite persistence and runtime metrics
-- `dashboard.html` - built-in live dashboard
+- `dashboard.html` - built-in live dashboard (compiled only with the `dashboard` feature)
 
 ## Limits and honest notes
 

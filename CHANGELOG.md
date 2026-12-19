@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- `dashboard` Cargo feature, enabled by default, gating `/dashboard`,
+  `/dashboard/stats`, their handlers and the embedded `dashboard.html`
+- `--no-default-features` builds without the dashboard while keeping
+  `/health`, `/status`, `/metrics`, `/usage`, `/v1/*` and the admin API; a test
+  checks that `/dashboard` answers `404` without the feature
+
 ### Fixed
 
 - Fall back to the direct host IP instead of returning `502 upstream_connect_error` when the WARP SOCKS tunnel is dead or unreachable, and mark WARP unhealthy for `WARP_FAILURE_COOLDOWN` before retrying it

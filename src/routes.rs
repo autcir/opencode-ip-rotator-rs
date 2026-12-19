@@ -4,7 +4,9 @@ use std::sync::atomic::Ordering;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+#[cfg(feature = "dashboard")]
+use axum::response::Html;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -15,7 +17,7 @@ use crate::state::AppState;
 use crate::upstream::{forward, json_response};
 
 pub fn app_router(state: Arc<AppState>) -> Router {
-    Router::new()
+    let router: Router<Arc<AppState>> = Router::new()
         .route("/v1/chat/completions", post(chat_handler))
         .route("/v1/messages", post(messages_handler))
         .route("/v1/responses", post(responses_handler))
@@ -23,11 +25,22 @@ pub fn app_router(state: Arc<AppState>) -> Router {
         .route("/health", get(health_handler))
         .route("/status", get(health_handler))
         .route("/metrics", get(metrics_handler))
-        .route("/usage", get(usage_handler))
-        .route("/dashboard", get(dashboard_handler))
-        .route("/dashboard/stats", get(dashboard_stats_handler))
+        .route("/usage", get(usage_handler));
+    dashboard_routes(router)
         .layer(DefaultBodyLimit::max(2_000_000))
         .with_state(state)
+}
+
+#[cfg(feature = "dashboard")]
+fn dashboard_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
+    router
+        .route("/dashboard", get(dashboard_handler))
+        .route("/dashboard/stats", get(dashboard_stats_handler))
+}
+
+#[cfg(not(feature = "dashboard"))]
+fn dashboard_routes(router: Router<Arc<AppState>>) -> Router<Arc<AppState>> {
+    router
 }
 
 pub fn admin_router(state: Arc<AppState>) -> Router {
@@ -154,6 +167,7 @@ async fn metrics_handler(State(state): State<Arc<AppState>>, headers: HeaderMap)
     Json(body).into_response()
 }
 
+#[cfg(feature = "dashboard")]
 async fn dashboard_stats_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
     let ip = state.rotator.egress_ip().await;
     let location = match &ip {
@@ -212,6 +226,7 @@ async fn usage_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
     }))
 }
 
+#[cfg(feature = "dashboard")]
 async fn dashboard_handler() -> Html<&'static str> {
     Html(include_str!("dashboard.html"))
 }
@@ -255,4 +270,49 @@ async fn admin_rotate(State(state): State<Arc<AppState>>, headers: HeaderMap) ->
         }),
         vec![],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+    use tower_service::Service;
+
+    static NEXT_DB: AtomicU64 = AtomicU64::new(0);
+
+    fn test_state() -> Arc<AppState> {
+        let mut cfg = crate::config::Config::from_env();
+        let n = NEXT_DB.fetch_add(1, Ordering::Relaxed);
+        cfg.metrics_db_path = std::env::temp_dir().join(format!(
+            "opencode-ip-rotator-routes-{}-{}.db",
+            std::process::id(),
+            n
+        ));
+        cfg.proxy_list_file = cfg.metrics_db_path.with_extension("proxies.txt");
+        Arc::new(AppState::new(cfg))
+    }
+
+    async fn status(app: &mut Router, uri: &str) -> StatusCode {
+        let request = axum::http::Request::builder()
+            .uri(uri)
+            .body(axum::body::Body::empty())
+            .expect("request");
+        app.call(request).await.expect("router response").status()
+    }
+
+    #[tokio::test]
+    async fn dashboard_route_follows_the_feature_flag() {
+        let mut app = app_router(test_state());
+        assert_eq!(status(&mut app, "/health").await, StatusCode::OK);
+        #[cfg(feature = "dashboard")]
+        assert_eq!(status(&mut app, "/dashboard").await, StatusCode::OK);
+        #[cfg(not(feature = "dashboard"))]
+        {
+            assert_eq!(status(&mut app, "/dashboard").await, StatusCode::NOT_FOUND);
+            assert_eq!(
+                status(&mut app, "/dashboard/stats").await,
+                StatusCode::NOT_FOUND
+            );
+        }
+    }
 }
