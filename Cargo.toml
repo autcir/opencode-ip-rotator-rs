@@ -1,6 +1,6 @@
 [package]
 name = "opencode-ip-rotator"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "OpenAI/Anthropic-compatible proxy for OpenCode Zen free-tier models with automatic Cloudflare WARP egress IP rotation on HTTP 429"
 license = "MIT"
