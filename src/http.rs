@@ -122,6 +122,7 @@ impl Connection for InnerTcp {
 pub struct SocksConnector {
     proxy: String,
     prefer_ipv6: bool,
+    connect_timeout: Duration,
 }
 
 impl Service<Uri> for SocksConnector {
@@ -136,6 +137,7 @@ impl Service<Uri> for SocksConnector {
     fn call(&mut self, uri: Uri) -> Self::Future {
         let proxy = self.proxy.clone();
         let prefer_ipv6 = self.prefer_ipv6;
+        let connect_timeout = self.connect_timeout;
         Box::pin(async move {
             let host = uri.host().ok_or("URI missing host")?.to_string();
             let port = uri
@@ -148,33 +150,52 @@ impl Service<Uri> for SocksConnector {
             let (proxy_host, proxy_port) =
                 split_host_port(&proxy).ok_or("invalid SOCKS proxy URL")?;
             let proxy_addr = (proxy_host.as_str(), proxy_port);
+            let deadline = tokio::time::Instant::now() + connect_timeout;
 
             // WARP gives each rotation a fresh IPv6 /64 while its IPv4 exits
             // are shared CGNAT addresses whose free quota is often already
             // burned. Resolve the target ourselves and ask the SOCKS proxy
             // for the IPv6 literal, keeping SNI = hostname for TLS.
             if prefer_ipv6 {
-                let resolved: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
-                    .await
-                    .map(|it| it.collect())
-                    .unwrap_or_default();
-                if let Some(v6) = resolved.iter().copied().find(SocketAddr::is_ipv6)
-                    && let Ok(Ok(stream)) = tokio::time::timeout(
-                        Duration::from_secs(30),
-                        Socks5Stream::connect(proxy_addr, v6),
-                    )
-                    .await
-                {
-                    return Ok(SocksStream(stream));
+                let resolved: Vec<SocketAddr> = tokio::time::timeout_at(
+                    deadline,
+                    tokio::net::lookup_host((host.as_str(), port)),
+                )
+                .await
+                .ok()
+                .and_then(|it| it.ok())
+                .map(|it| it.collect())
+                .unwrap_or_default();
+                if let Some(v6) = resolved.iter().copied().find(SocketAddr::is_ipv6) {
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if !remaining.is_zero()
+                        && let Ok(Ok(stream)) =
+                            tokio::time::timeout_at(deadline, Socks5Stream::connect(proxy_addr, v6))
+                                .await
+                    {
+                        return Ok(SocksStream(stream));
+                    }
                 }
             }
 
-            let stream = tokio::time::timeout(
-                Duration::from_secs(30),
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "SOCKS connect timed out",
+                )) as BoxError);
+            }
+            let stream = tokio::time::timeout_at(
+                deadline,
                 Socks5Stream::connect(proxy_addr, (host.as_str(), port)),
             )
             .await
-            .map_err(|_| "SOCKS connect timed out".to_string())?
+            .map_err(|_| {
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "SOCKS connect timed out",
+                )) as BoxError
+            })?
             .map_err(|e| Box::new(e) as BoxError)?;
             Ok(SocksStream(stream))
         })
@@ -241,16 +262,21 @@ pub type UpstreamClient =
 
 /// One-shot upstream client: HTTP/1.1, BoringSSL TLS stack (Bun-compatible),
 /// optional per-request proxy (Cloudflare WARP SOCKS5 or custom proxy).
-pub fn upstream_client(proxy: Option<&str>, prefer_ipv6: bool) -> UpstreamClient {
+pub fn upstream_client(
+    proxy: Option<&str>,
+    prefer_ipv6: bool,
+    connect_timeout: Duration,
+) -> UpstreamClient {
     let inner = match proxy {
         Some(url) => InnerConnector::Socks(SocksConnector {
             proxy: url.to_string(),
             prefer_ipv6,
+            connect_timeout,
         }),
         None => {
             let mut http = HttpConnector::new();
             http.enforce_http(false);
-            http.set_connect_timeout(Some(Duration::from_secs(30)));
+            http.set_connect_timeout(Some(connect_timeout));
             InnerConnector::Direct(http)
         }
     };

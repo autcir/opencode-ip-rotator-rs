@@ -27,7 +27,8 @@ the scenes.
 - Learned budget persisted in SQLite (`data/metrics.db`)
 - Optional outbound proxy pool (`proxies.txt`, `PROXY_LIST`, `CUSTOM_OUTBOUND_PROXY`)
 - Cloudflare WARP SOCKS5 egress via `warp-cli` (Linux, macOS, Windows)
-- Periodic rotation and WARP health-check loops
+- Automatic fallback to the direct host IP when the WARP SOCKS tunnel is dead or unreachable, with a cooldown before WARP is retried
+- Periodic rotation and WARP health-check loops (health probes run through WARP when its SOCKS port is open)
 - Admin API on a separate port (`POST /rotate`, `GET /status`)
 - Cross-compiled binaries for Linux x86_64 and Windows x86_64
 
@@ -99,6 +100,10 @@ All settings come from environment variables.
 | `WARP_CHECK_ENDPOINT` | `https://opencode.ai` | Endpoint used to verify egress health |
 | `WARP_CLI` | unset | Path to `warp-cli` shim or client |
 | `WARP_AUTOCONNECT` | `true` | Connect WARP at startup |
+| `WARP_FORCE_IPV6` | `false` | Prefer an IPv6 target through WARP when DNS returns one |
+| `WARP_FAILURE_COOLDOWN` | `60` | Seconds to skip WARP after a failed SOCKS connect/probe |
+| `WARP_PROBE_TIMEOUT` | `5` | Seconds allowed for a WARP SOCKS egress or health probe |
+| `UPSTREAM_CONNECT_TIMEOUT` | `8` | Seconds for a direct or SOCKS upstream connect attempt |
 | `ROTATE_ON_429` | `true` | Rotate on quota responses |
 | `ROTATE_ON_429_COOLDOWN` | `30` | Seconds between 429-triggered rotations |
 | `AUTO_ROTATE_TOKENS` | `0` | Fixed token threshold (0 = learned budget) |
@@ -110,6 +115,13 @@ All settings come from environment variables.
 | `PROXY_LIST_FILE` | `data/proxies.txt` | Outbound proxy list |
 | `CUSTOM_OUTBOUND_PROXY` | empty | Single custom outbound proxy |
 | `REQUIRE_OUTBOUND_PROXY` | `false` | Fail if no outbound proxy |
+
+When the WARP SOCKS port accepts TCP connections but the tunnel no longer
+carries traffic, the first request detects the failed connect within
+`UPSTREAM_CONNECT_TIMEOUT`, marks WARP unhealthy for `WARP_FAILURE_COOLDOWN`
+seconds and retries through the direct host IP instead of returning HTTP 502.
+WARP stays selected whenever its SOCKS path works; set `REQUIRE_OUTBOUND_PROXY=1`
+to disable the direct fallback.
 
 See `src/config.rs` for rotation cooldowns, timeouts and WARP options.
 

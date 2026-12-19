@@ -244,6 +244,8 @@ pub async fn forward(
 
     let mut rotation_attempts: u32 = 0;
     let mut attempted_version_bump = false;
+    let mut warp_fallback_attempted = false;
+    let connect_timeout = Duration::from_secs(state.cfg.upstream_connect_timeout.max(1));
 
     let (response, _proxy_used) = loop {
         let proxy = state.next_outbound_proxy().await;
@@ -263,9 +265,9 @@ pub async fn forward(
             );
         }
 
-        let prefer_ipv6 = state.cfg.warp_force_ipv6
-            && proxy.as_deref() == Some(state.cfg.warp_proxy_url.as_str());
-        let client = upstream_client(proxy.as_deref(), prefer_ipv6);
+        let proxy_is_warp = proxy.as_deref() == Some(state.cfg.warp_proxy_url.as_str());
+        let prefer_ipv6 = state.cfg.warp_force_ipv6 && proxy_is_warp;
+        let client = upstream_client(proxy.as_deref(), prefer_ipv6, connect_timeout);
         let mut request = match hyper::Request::builder()
             .method(hyper::Method::POST)
             .uri(&url)
@@ -297,8 +299,25 @@ pub async fn forward(
         )
         .await
         {
-            Ok(Ok(resp)) => resp,
+            Ok(Ok(resp)) => {
+                if proxy_is_warp {
+                    state.proxy_pool.mark_warp_healthy();
+                }
+                resp
+            }
             Ok(Err(err)) => {
+                if proxy_is_warp && !warp_fallback_attempted && !state.cfg.require_outbound_proxy {
+                    state.proxy_pool.mark_warp_failed();
+                    warp_fallback_attempted = true;
+                    log::warn!(
+                        "WARP SOCKS connection failed for {url}: {err}; marking WARP unhealthy for {}s and retrying via direct host IP.",
+                        state.cfg.warp_failure_cooldown.max(1)
+                    );
+                    continue;
+                }
+                if proxy_is_warp {
+                    state.proxy_pool.mark_warp_failed();
+                }
                 state
                     .metrics
                     .failed_requests
@@ -315,6 +334,18 @@ pub async fn forward(
                 );
             }
             Err(_) => {
+                if proxy_is_warp && !warp_fallback_attempted && !state.cfg.require_outbound_proxy {
+                    state.proxy_pool.mark_warp_failed();
+                    warp_fallback_attempted = true;
+                    log::warn!(
+                        "WARP SOCKS connection timed out for {url}; marking WARP unhealthy for {}s and retrying via direct host IP.",
+                        state.cfg.warp_failure_cooldown.max(1)
+                    );
+                    continue;
+                }
+                if proxy_is_warp {
+                    state.proxy_pool.mark_warp_failed();
+                }
                 state
                     .metrics
                     .failed_requests
@@ -553,4 +584,269 @@ pub async fn forward(
 
     drop(guard);
     json_response(200, &assembled, vec![])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, AtomicUsize};
+
+    use axum::body::to_bytes;
+    use axum::http::HeaderMap;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    use crate::config::Config;
+    use crate::protocol::Endpoint;
+    use crate::state::AppState;
+
+    static NEXT_DB: AtomicU64 = AtomicU64::new(0);
+
+    fn test_state(configure: impl FnOnce(&mut Config)) -> Arc<AppState> {
+        let mut cfg = Config::from_env();
+        let n = NEXT_DB.fetch_add(1, Ordering::Relaxed);
+        cfg.metrics_db_path = std::env::temp_dir().join(format!(
+            "opencode-ip-rotator-upstream-{}-{}.db",
+            std::process::id(),
+            n
+        ));
+        cfg.proxy_list_file = cfg.metrics_db_path.with_extension("proxies.txt");
+        cfg.proxy_list_env.clear();
+        cfg.custom_outbound_proxy.clear();
+        cfg.require_outbound_proxy = false;
+        cfg.warp_autoconnect = false;
+        cfg.warp_force_ipv6 = false;
+        cfg.warp_failure_cooldown = 60;
+        cfg.warp_probe_timeout = 1;
+        cfg.upstream_connect_timeout = 1;
+        cfg.stream_timeout = 5;
+        cfg.rotate_on_429 = false;
+        cfg.default_model = "big-pickle".to_string();
+        cfg.default_model_override = String::new();
+        configure(&mut cfg);
+        let state = Arc::new(AppState::new(cfg));
+        state.db.init();
+        state
+    }
+
+    async fn spawn_mock_upstream(hits: Arc<AtomicUsize>) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind upstream");
+        let port = listener.local_addr().expect("upstream addr").port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits = hits.clone();
+                tokio::spawn(async move {
+                    if read_http_request(&mut stream).await {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                    }
+                    let body = concat!(
+                        "data: {\"id\":\"chatcmpl-test\",\"object\":\"chat.completion.chunk\",",
+                        "\"model\":\"big-pickle\",\"choices\":[{\"index\":0,",
+                        "\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\n",
+                        "data: [DONE]\n\n"
+                    );
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(response.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        port
+    }
+
+    async fn read_http_request(stream: &mut TcpStream) -> bool {
+        let mut total = Vec::new();
+        let mut buf = [0u8; 4096];
+        let header_end = loop {
+            match stream.read(&mut buf).await {
+                Ok(0) | Err(_) => return false,
+                Ok(n) => {
+                    total.extend_from_slice(&buf[..n]);
+                    if let Some(pos) = total.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                }
+            }
+        };
+        let headers = String::from_utf8_lossy(&total[..header_end]).to_ascii_lowercase();
+        let content_length = headers
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("content-length:")
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+            })
+            .unwrap_or(0);
+        while total.len() < header_end + content_length {
+            match stream.read(&mut buf).await {
+                Ok(0) | Err(_) => return false,
+                Ok(n) => total.extend_from_slice(&buf[..n]),
+            }
+        }
+        true
+    }
+
+    async fn spawn_dead_socks() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind dead socks");
+        let port = listener.local_addr().expect("dead socks addr").port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 256];
+                    loop {
+                        match stream.read(&mut buf).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {}
+                        }
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    async fn spawn_forwarding_socks(connects: Arc<AtomicUsize>) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind socks");
+        let port = listener.local_addr().expect("socks addr").port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let connects = connects.clone();
+                tokio::spawn(async move {
+                    if handle_socks_client(&mut stream, &connects).await.is_err() {
+                        log::debug!("mock SOCKS connection ended with error");
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    async fn handle_socks_client(
+        stream: &mut TcpStream,
+        connects: &AtomicUsize,
+    ) -> std::io::Result<()> {
+        let mut head = [0u8; 2];
+        stream.read_exact(&mut head).await?;
+        if head[0] != 5 {
+            return Err(std::io::Error::other("unsupported SOCKS version"));
+        }
+        let mut methods = vec![0u8; head[1] as usize];
+        stream.read_exact(&mut methods).await?;
+        stream.write_all(&[5, 0]).await?;
+
+        let mut req = [0u8; 4];
+        stream.read_exact(&mut req).await?;
+        if req[0] != 5 || req[1] != 1 {
+            return Err(std::io::Error::other("unsupported SOCKS request"));
+        }
+        let host = match req[3] {
+            1 => {
+                let mut addr = [0u8; 4];
+                stream.read_exact(&mut addr).await?;
+                format!("{}.{}.{}.{}", addr[0], addr[1], addr[2], addr[3])
+            }
+            3 => {
+                let mut len = [0u8; 1];
+                stream.read_exact(&mut len).await?;
+                let mut domain = vec![0u8; len[0] as usize];
+                stream.read_exact(&mut domain).await?;
+                String::from_utf8_lossy(&domain).into_owned()
+            }
+            4 => {
+                let mut addr = [0u8; 16];
+                stream.read_exact(&mut addr).await?;
+                std::net::Ipv6Addr::from(addr).to_string()
+            }
+            _ => return Err(std::io::Error::other("unsupported SOCKS address type")),
+        };
+        let mut port = [0u8; 2];
+        stream.read_exact(&mut port).await?;
+        let port = u16::from_be_bytes(port);
+
+        let mut upstream = TcpStream::connect((host.as_str(), port)).await?;
+        stream.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+        connects.fetch_add(1, Ordering::SeqCst);
+        tokio::io::copy_bidirectional(stream, &mut upstream).await?;
+        Ok(())
+    }
+
+    fn chat_request() -> Bytes {
+        Bytes::from_static(
+            br#"{"model":"big-pickle","messages":[{"role":"user","content":"Reply OK"}]}"#,
+        )
+    }
+
+    async fn assert_ok_response(response: Response) {
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("read response body");
+        let value: Value = serde_json::from_slice(&bytes).expect("response JSON");
+        assert_eq!(value["choices"][0]["message"]["content"], "OK");
+    }
+
+    #[tokio::test]
+    async fn dead_warp_socks_falls_back_to_direct_and_cools_down() {
+        let upstream_hits = Arc::new(AtomicUsize::new(0));
+        let upstream_port = spawn_mock_upstream(upstream_hits.clone()).await;
+        let dead_socks_port = spawn_dead_socks().await;
+        let state = test_state(|cfg| {
+            cfg.zen_target_base = format!("http://127.0.0.1:{upstream_port}/v1");
+            cfg.warp_proxy_url = format!("socks5h://127.0.0.1:{dead_socks_port}");
+        });
+
+        let response = forward(
+            state.clone(),
+            Endpoint::Chat,
+            HeaderMap::new(),
+            chat_request(),
+        )
+        .await;
+
+        assert_ok_response(response).await;
+        assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
+        assert!(state.proxy_pool.warp_in_cooldown());
+        assert!(state.next_outbound_proxy().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn healthy_warp_socks_is_used_for_upstream_request() {
+        let upstream_hits = Arc::new(AtomicUsize::new(0));
+        let upstream_port = spawn_mock_upstream(upstream_hits.clone()).await;
+        let socks_connects = Arc::new(AtomicUsize::new(0));
+        let socks_port = spawn_forwarding_socks(socks_connects.clone()).await;
+        let state = test_state(|cfg| {
+            cfg.zen_target_base = format!("http://127.0.0.1:{upstream_port}/v1");
+            cfg.warp_proxy_url = format!("socks5h://127.0.0.1:{socks_port}");
+        });
+
+        let response = forward(
+            state.clone(),
+            Endpoint::Chat,
+            HeaderMap::new(),
+            chat_request(),
+        )
+        .await;
+
+        assert_ok_response(response).await;
+        assert_eq!(socks_connects.load(Ordering::SeqCst), 1);
+        assert_eq!(upstream_hits.load(Ordering::SeqCst), 1);
+        assert!(!state.proxy_pool.warp_in_cooldown());
+    }
 }
