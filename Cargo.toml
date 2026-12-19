@@ -36,3 +36,7 @@ env_logger = "0.11"
 [profile.release]
 opt-level = 2
 lto = "thin"
+
+[features]
+default = ["dashboard"]
+dashboard = []

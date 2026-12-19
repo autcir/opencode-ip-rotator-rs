@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- `dashboard` Cargo feature, enabled by default, gating `/dashboard`,
+  `/dashboard/stats`, their handlers and the embedded `dashboard.html`
+- `--no-default-features` builds without the dashboard while keeping
+  `/health`, `/status`, `/metrics`, `/usage`, `/v1/*` and the admin API; a test
+  checks that `/dashboard` answers `404` without the feature
+
 ## [0.1.0] - 2026-12-18
 
 ### Added
