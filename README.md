@@ -179,7 +179,7 @@ Remove it:
 omarchy plugin remove io.github.autcir.ip-rotator
 ```
 
-After a source change, update the installed checkout with `omarchy plugin update`. The widget points at a running proxy on `127.0.0.1:8000` (admin API on `127.0.0.1:8001`), exactly the defaults of this project.
+After a source change, update the installed checkout with `omarchy plugin update`. The widget needs `curl` for the local status and rotate calls and `xdg-open` for the dashboard shortcut. It points at a running proxy on `127.0.0.1:8000` (admin API on `127.0.0.1:8001`), exactly the defaults of this project; the proxy is a separate process, see Quick start above.
 
 ## Limits and honest notes
 
