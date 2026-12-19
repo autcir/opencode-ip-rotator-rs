@@ -589,7 +589,7 @@ pub async fn forward(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicU64;
+    use std::sync::atomic::{AtomicU64, AtomicUsize};
 
     use axum::body::to_bytes;
     use axum::http::HeaderMap;

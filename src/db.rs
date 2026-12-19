@@ -177,6 +177,9 @@ impl Db {
         }
     }
 
+    /// Read-only for the dashboard; kept compiled without the dashboard
+    /// feature so tests keep exercising them.
+    #[cfg_attr(not(feature = "dashboard"), allow(dead_code))]
     pub fn get_recent_ips(&self, limit: usize) -> Vec<Value> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut out = Vec::new();
@@ -275,6 +278,9 @@ impl Db {
             }
     }
 
+    /// Read-only for the dashboard; kept compiled without the dashboard
+    /// feature so tests keep exercising them.
+    #[cfg_attr(not(feature = "dashboard"), allow(dead_code))]
     pub fn load_all_usage(&self) -> Map<String, Value> {
         let mut out = Map::new();
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
